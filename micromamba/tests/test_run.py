@@ -4,11 +4,11 @@ import random
 import shutil
 import string
 import subprocess
-from sys import platform
+from sys import executable, platform
 
 import pytest
 
-from .helpers import create, random_string, subprocess_run, umamba_run
+from .helpers import create, get_umamba, random_string, subprocess_run, umamba_run
 
 common_simple_flags = ["", "-d", "--detach", "--clean-env"]
 # -d/--detach are not available on Windows (see run.cpp)
@@ -74,6 +74,19 @@ class TestRun:
         res = umamba_run(option_flag, *make_label_flags(), simple_short_program())
         print(res)
         assert len(res) > 0
+
+    @pytest.mark.skipif(platform == "win32", reason="requires nohup and SIGHUP")
+    def test_run_preserves_ignored_sighup(self):
+        probe = (
+            "import os, signal; "
+            "print(signal.getsignal(signal.SIGHUP).name, flush=True); "
+            "os.kill(os.getpid(), signal.SIGHUP); "
+            "print('survived')"
+        )
+        res = subprocess_run(
+            "nohup", get_umamba(), "run", "-p", self.current_prefix, executable, "-c", probe
+        )
+        assert res.splitlines() == [b"SIG_IGN", b"survived"]
 
     @pytest.mark.skipif(platform != "linux", reason="uses XDG_CACHE_HOME")
     @pytest.mark.parametrize("record", ["", '{"name":'])

@@ -35,6 +35,7 @@ extern "C"
 #include "mamba/core/execution.hpp"
 #include "mamba/core/output.hpp"
 #include "mamba/core/run.hpp"
+#include "mamba/core/thread_utils.hpp"
 #include "mamba/core/util_os.hpp"
 #include "mamba/util/environment.hpp"
 #include "mamba/util/random.hpp"
@@ -256,6 +257,39 @@ namespace mamba
     }
 
 #ifndef _WIN32
+    namespace
+    {
+        void restore_ignored_signals(std::vector<std::string>& wrapped_command)
+        {
+            // reproc resets the dispositions of signals below 32 before starting the shell.
+            std::vector<int> ignored;
+            for (int signum = 1; signum < 32; ++signum)
+            {
+                struct sigaction action = {};
+                // Context installs its own SIGINT handler during startup.
+                const bool inherited_sigint = signum == SIGINT
+                                              && previous_signal_handler() == SIG_IGN;
+                if (inherited_sigint
+                    || (sigaction(signum, nullptr, &action) == 0 && action.sa_handler == SIG_IGN))
+                {
+                    ignored.push_back(signum);
+                }
+            }
+
+            if (!ignored.empty())
+            {
+                // Let the activation shell inherit SIG_IGN on entry, so the ignores also
+                // survive shell startup and traps set by activation scripts.
+                wrapped_command.insert(
+                    wrapped_command.begin(),
+                    { "/bin/sh",
+                      "-c",
+                      fmt::format("trap '' {}\nexec \"$0\" \"$@\"", fmt::join(ignored, " ")) }
+                );
+            }
+        }
+    }
+
     auto daemonize() -> std::optional<int>
     {
         pid_t pid, sid;
@@ -354,6 +388,9 @@ namespace mamba
             command,
             context.command_params.is_mamba_exe
         );
+#ifndef _WIN32
+        restore_ignored_signals(wrapped_command);
+#endif
 
         fmt::print(LOG_DEBUG, "Running wrapped script: {}", fmt::join(command, " "));
 

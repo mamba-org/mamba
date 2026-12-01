@@ -639,6 +639,18 @@ namespace mamba::solver::libsolv
         // Note that with the "on-demand" parser, documents/values/objects act as iterators
         // to go through the document.
         auto repodata_doc = parser.iterate(json_content);
+        if (const auto error = repodata_doc.error(); error != simdjson::SUCCESS)
+        {
+            return make_unexpected(
+                fmt::format(
+                    "Could not read repodata from {}: {}",
+                    filename,
+                    simdjson::error_message(error)
+                ),
+                error == simdjson::MEMALLOC ? mamba_error_code::repodata_memory_allocation_failed
+                                            : mamba_error_code::repodata_not_loaded
+            );
+        }
 
         const auto repodata_version = [&]
         {

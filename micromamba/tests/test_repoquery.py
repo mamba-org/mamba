@@ -1,4 +1,6 @@
+import json
 import platform
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -263,6 +265,74 @@ def test_remote_search_python_site_packages_path(yaml_env: Path):
     assert package_info["track_features"] == "py_freethreading"
     # Must follow queried subdir, not the host OS (see mamba-org/mamba#4286).
     assert package_info["python_site_packages_path"] == "lib/python3.13t/site-packages"
+
+
+@pytest.fixture
+def local_search_channel(tmp_path: Path) -> Path:
+    channel = tmp_path / "channel"
+    records = {}
+    for name, version in (("openjdk", "21"), ("openjdk", "24"), ("openjdk", "26"), ("other", "1")):
+        records[f"{name}-{version}-0.tar.bz2"] = {
+            "name": name,
+            "version": version,
+            "build": "0",
+            "build_number": 0,
+            "subdir": "linux-64",
+            "depends": [],
+        }
+    for subdir, packages in (("linux-64", records), ("noarch", {})):
+        directory = channel / subdir
+        directory.mkdir(parents=True)
+        (directory / "repodata.json").write_text(json.dumps({"packages": packages}))
+    return channel
+
+
+@pytest.mark.parametrize(
+    ("specs", "warn", "matches"),
+    [
+        (("openjdk", "openjdk=26"), True, {"openjdk=21", "openjdk=24", "openjdk=26"}),
+        (("openjdk=26", "openjdk"), True, {"openjdk=21", "openjdk=24", "openjdk=26"}),
+        (("openjdk=26", "openjdk=26"), True, {"openjdk=26"}),
+        (("openjdk", "openjdk=21", "openjdk=26"), True, {"openjdk=21", "openjdk=24", "openjdk=26"}),
+        (("openjdk=21", "openjdk=26"), False, {"openjdk=21", "openjdk=26"}),
+        (("openjdk=26", "other"), False, {"openjdk=26", "other=1"}),
+    ],
+)
+@pytest.mark.parametrize("json_output", [False, True])
+def test_search_redundant_specs(
+    tmp_home, tmp_root_prefix, local_search_channel, specs, warn, matches, json_output
+):
+    first, *rest = specs
+    proc = subprocess.run(
+        [
+            helpers.get_umamba(),
+            "repoquery",
+            "search",
+            first,
+            "-c",
+            local_search_channel.as_uri(),
+            "--platform",
+            "linux-64",
+            *rest,
+            "--no-rc",
+            "--offline",
+            "--override-channels",
+            *(["--json"] if json_output else []),
+        ],
+        capture_output=True,
+        check=True,
+        text=True,
+    )
+    warning = "Redundant search specs for 'openjdk'"
+    if json_output:
+        payload = json.loads(proc.stdout)
+        pkgs = payload["result"]["pkgs"]
+        assert {f"{pkg['name']}={pkg['version']}" for pkg in pkgs} == matches
+        assert sum(warning in record["message"] for record in payload["log_history"]) == int(warn)
+        assert warning not in proc.stderr
+    else:
+        assert proc.stderr.count(warning) == int(warn)
+        assert warning not in proc.stdout
 
 
 @pytest.mark.parametrize("wildcard", [False, True])

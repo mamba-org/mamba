@@ -4,6 +4,10 @@
 //
 // The full license is in the file LICENSE, distributed with this software.
 
+#include <regex>
+
+#include <fmt/format.h>
+
 #include "common_options.hpp"
 #include "mamba/api/configuration.hpp"
 
@@ -357,7 +361,23 @@ init_platform_options(CLI::App* subcom, Configuration& config)
 {
     auto& platform = config.at("platform");
     subcom->add_option("--platform", platform.get_cli_config<std::string>(), platform.description())
-        ->option_text("PLATFORM");
+        ->option_text("PLATFORM")
+        ->check(
+            [](const std::string& value) -> std::string
+            {
+                // CEP 26 specifies the syntax but does not restrict the OS or architecture names.
+                static const std::regex subdir_pattern("noarch|[a-z0-9]+-[a-z0-9]+");
+                if (value.size() <= 32 && std::regex_match(value, subdir_pattern))
+                {
+                    return {};
+                }
+                return fmt::format(
+                    "Invalid platform '{}'. Use 'noarch' or a lowercase '<os>-<arch>' name "
+                    "up to 32 characters, such as 'linux-64'.",
+                    value
+                );
+            }
+        );
 }
 
 void

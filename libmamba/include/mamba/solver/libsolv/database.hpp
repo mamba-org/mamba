@@ -155,6 +155,10 @@ namespace mamba::solver::libsolv
 
         [[nodiscard]] auto has_package(const specs::MatchSpec& spec) -> bool;
 
+        /** Find an unambiguous channel record for the very same installed artifact. */
+        [[nodiscard]] auto find_repodata_package(const specs::PackageInfo& installed)
+            -> std::optional<specs::PackageInfo>;
+
         template <typename Func>
         void for_each_package_in_repo(RepoInfo repo, Func&&) const;
 

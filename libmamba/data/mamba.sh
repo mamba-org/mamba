@@ -56,20 +56,17 @@ __mamba_wrap() {
 
 
 # We need to define a function with the same name as the executable to be called by the user.
-# There is no way to register it dynamically without relying on hacks or eval.
 __exe_name="$(basename "${MAMBA_EXE}")"
 __exe_name="${__exe_name%.*}"
 
 case "${__exe_name}" in
-    micromamba)
-        micromamba() {
+    micromamba|mamba)
+        # A previous initialization attempt may have left a fallback alias. Parse the
+        # selected definition after removing it, since an alias can shadow a function name.
+        \unalias "${__exe_name}" 2>/dev/null || :
+        \eval "${__exe_name}"'() {
             __mamba_wrap "$@"
-        }
-        ;;
-    mamba)
-        mamba() {
-            __mamba_wrap "$@"
-        }
+        }'
         ;;
     *)
         echo "Error unknown MAMBA_EXE: \"${MAMBA_EXE}\", filename must be mamba or micromamba" 1>&2

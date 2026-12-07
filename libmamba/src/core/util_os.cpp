@@ -90,32 +90,65 @@ namespace mamba
     }
 #endif
 
-    // Heavily inspired by https://github.com/gpakosz/whereami/
-    // check their source to add support for other OS
-    fs::u8path get_self_exe_path()
+    namespace
     {
-#ifdef _WIN32
-        HMODULE hModule = NULL;  // references file used to create the calling process
-        return get_hmodule_path(hModule);
-#elif defined(__APPLE__)
-        uint32_t size = PATH_MAX;
-        std::vector<char> buffer(size);
-        if (_NSGetExecutablePath(buffer.data(), &size) == -1)
+        // Heavily inspired by https://github.com/gpakosz/whereami/
+        // check their source to add support for other OS
+        fs::u8path compute_self_exe_path()
         {
-            buffer.reserve(size);
-            if (!_NSGetExecutablePath(buffer.data(), &size))
+#ifdef _WIN32
+            HMODULE hModule = NULL;  // references file used to create the calling process
+            return get_hmodule_path(hModule);
+#elif defined(__APPLE__)
+            uint32_t size = PATH_MAX;
+            std::vector<char> buffer(size);
+            if (_NSGetExecutablePath(buffer.data(), &size) == -1)
             {
-                throw std::runtime_error("Couldn't find location the micromamba executable!");
+                buffer.reserve(size);
+                if (!_NSGetExecutablePath(buffer.data(), &size))
+                {
+                    throw std::runtime_error("Couldn't find location the micromamba executable!");
+                }
             }
-        }
-        return fs::absolute(buffer.data());
+            return fs::absolute(buffer.data());
 #else
 #if defined(__sun)
-        return fs::read_symlink("/proc/self/path/a.out");
+            return fs::read_symlink("/proc/self/path/a.out");
 #else
-        return fs::read_symlink("/proc/self/exe");
+            return fs::read_symlink("/proc/self/exe");
 #endif
 #endif
+        }
+
+    }  // namespace
+
+    fs::u8path get_self_exe_path()
+    {
+        // Computed once and cached: on Linux, ``/proc/self/exe`` resolves to
+        // ``<path> (deleted)`` once the running executable has been replaced on disk,
+        // e.g. when a transaction upgrades or downgrades mamba itself.
+        // Anything relying on this path later in the process (such as the activation
+        // wrapper of post-link scripts) would then be broken.
+        static const fs::u8path self_exe_path = compute_self_exe_path();
+        return self_exe_path;
+    }
+
+    namespace
+    {
+        // Resolve the executable path when the library is loaded, i.e. before any
+        // transaction had a chance to replace the running executable.
+        [[maybe_unused]] const bool self_exe_path_cached = []
+        {
+            try
+            {
+                get_self_exe_path();
+            }
+            catch (...)
+            {
+                // Will be retried (and reported) at the first explicit call.
+            }
+            return true;
+        }();
     }
 
     fs::u8path get_libmamba_path()

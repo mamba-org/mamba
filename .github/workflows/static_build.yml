@@ -221,7 +221,7 @@ jobs:
             openssl
             libopenssl-static
             libiconv
-            winreg
+            winreg<15
       - name: build micromamba
         shell: cmd /C call {0}
         run: |

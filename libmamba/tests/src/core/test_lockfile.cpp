@@ -86,6 +86,16 @@ namespace mamba
                 }
             }
 
+            TEST_CASE_METHOD(LockDirTest, "lockfile_cannot_be_opened")
+            {
+                // A directory in place of the lock file makes opening it fail, as a read-only
+                // package cache does. This is reported as an error instead of aborting.
+                fs::create_directories(tempdir_path / (tempdir_path.filename().string() + ".lock"));
+                auto lock = LockFile(tempdir_path);
+                REQUIRE_FALSE(lock);
+                REQUIRE(lock.error().has_value());
+            }
+
             TEST_CASE_METHOD(LockDirTest, "same_pid")
             {
                 {

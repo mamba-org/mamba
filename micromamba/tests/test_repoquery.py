@@ -1,4 +1,6 @@
+import json
 import platform
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -186,6 +188,36 @@ def test_search_local_not_installed(yaml_env: Path):
     res = helpers.umamba_repoquery("search", "xtensor", "--local")
 
     assert 'No entries matching "xtensor" found' in res
+
+
+@pytest.mark.parametrize("target", ("linux=64", "linux-", "linux--64"))
+@pytest.mark.parametrize("output", ("", "--json"))
+def test_whoneeds_rejects_invalid_platform(tmp_home, tmp_root_prefix, tmp_path, target, output):
+    channel = tmp_path / "channel"
+    noarch = channel / "noarch"
+    noarch.mkdir(parents=True)
+    (noarch / "repodata.json").write_text('{"info": {"subdir": "noarch"}, "packages": {}}')
+
+    with pytest.raises(subprocess.CalledProcessError) as error:
+        helpers.umamba_repoquery(
+            "whoneeds",
+            "--offline",
+            "--override-channels",
+            "-c",
+            channel.as_uri(),
+            f"--platform={target}",
+            "mlir",
+            output,
+        )
+
+    diagnostic = f"--platform: Invalid platform '{target}'"
+    if output:
+        result = json.loads(error.value.stdout)
+        assert "result" not in result
+        assert any(diagnostic in entry["message"] for entry in result["log_history"])
+    else:
+        assert not error.value.stdout
+        assert diagnostic in error.value.stderr.decode()
 
 
 @pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)

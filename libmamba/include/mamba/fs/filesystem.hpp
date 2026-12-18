@@ -1307,16 +1307,27 @@ namespace mamba::fs
 
     // path weakly_canonical(const path& p);
     // path weakly_canonical(const path& p, error_code& ec);
-    //
-    // On Windows, `std::filesystem::weakly_canonical` resolves a path on a network share (mapped
-    // drive, UNC path, DFS namespace) to its final location. For an existing directory this can
-    // fail with "The specified path is invalid", and for a DFS namespace it can return the
-    // namespace server that happened to answer, which then gets hardcoded in the environment
-    // (e.g. in entry point scripts). Such paths are therefore kept as given: made absolute and
-    // lexically normalized, but not resolved. As a consequence, a mapped drive and its UNC
-    // target, or a link on the share and its target, are not unified.
     template <typename... OtherArgs>
     u8path weakly_canonical(const u8path& path, OtherArgs&&... args)
+    {
+        return std::filesystem::weakly_canonical(path, std::forward<OtherArgs>(args)...);
+    }
+
+    /**
+     * Like `weakly_canonical`, but keep a network path (see `is_network_path`) as given.
+     *
+     * On Windows, `std::filesystem::weakly_canonical` resolves a path on a network share (mapped
+     * drive, UNC path, DFS namespace) to its final location. For an existing directory this can
+     * fail with "The specified path is invalid", and for a DFS namespace it can return the
+     * namespace server that happened to answer, which then gets hardcoded in the environment
+     * (e.g. in entry point scripts). A network path is therefore made absolute and lexically
+     * normalized, but not resolved. As a consequence, a mapped drive and its UNC target, or a
+     * link on the share and its target, are not unified.
+     *
+     * Used where environment prefixes and the environment and package directories are resolved.
+     */
+    template <typename... OtherArgs>
+    u8path weakly_canonical_keep_network(const u8path& path, OtherArgs&&... args)
     {
         if (is_network_path(path.std_path()))
         {
@@ -1334,7 +1345,7 @@ namespace mamba::fs
         }
         else
         {
-            return std::filesystem::weakly_canonical(path, std::forward<OtherArgs>(args)...);
+            return weakly_canonical(path, std::forward<OtherArgs>(args)...);
         }
     }
 

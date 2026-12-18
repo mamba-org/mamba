@@ -505,21 +505,30 @@ namespace mamba
             }
         }
 
-        TEST_CASE("weakly_canonical_network_path")
+        TEST_CASE("weakly_canonical_keep_network")
         {
+            // Other paths are resolved as by `weakly_canonical`.
+            const fs::u8path local = fs::temp_directory_path() / "envs" / ".." / "envs" / "myenv";
+            REQUIRE(fs::weakly_canonical_keep_network(local) == fs::weakly_canonical(local));
+
             if (util::on_win)
             {
                 // Network locations are made absolute and normalized, not resolved.
                 const std::filesystem::path expected = LR"(\\server\share\envs\myenv)";
                 REQUIRE(
-                    fs::weakly_canonical(LR"(\\server\share\envs\..\envs\myenv)").std_path() == expected
+                    fs::weakly_canonical_keep_network(LR"(\\server\share\envs\..\envs\myenv)").std_path()
+                    == expected
                 );
-                REQUIRE(fs::weakly_canonical(L"//server/share/envs/myenv/").std_path() == expected);
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(L"//server/share/envs/myenv/").std_path()
+                    == expected
+                );
 
                 // The error code is cleared on success.
                 std::error_code ec = std::make_error_code(std::errc::io_error);
                 REQUIRE(
-                    fs::weakly_canonical(LR"(\\server\share\envs\myenv\.)", ec).std_path() == expected
+                    fs::weakly_canonical_keep_network(LR"(\\server\share\envs\myenv\.)", ec).std_path()
+                    == expected
                 );
                 REQUIRE_FALSE(ec);
             }

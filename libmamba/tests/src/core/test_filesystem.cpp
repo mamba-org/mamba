@@ -485,6 +485,46 @@ namespace mamba
 #endif
         }
 
+        TEST_CASE("is_network_path")
+        {
+            if (util::on_win)
+            {
+                REQUIRE(fs::is_network_path(LR"(\\server\share\dir)"));
+                REQUIRE(fs::is_network_path(L"//server/share/dir"));
+                REQUIRE(fs::is_network_path(LR"(\\?\UNC\server\share\dir)"));
+                REQUIRE(fs::is_network_path(LR"(\\?\unc\server\share\dir)"));
+                REQUIRE(fs::is_network_path(LR"(\\.\UNC\server\share\dir)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(C:\)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\?\C:\dir)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\.\C:\dir)"));
+            }
+            else
+            {
+                REQUIRE_FALSE(fs::is_network_path("/tmp"));
+                REQUIRE_FALSE(fs::is_network_path("//server/share/dir"));
+            }
+        }
+
+        TEST_CASE("weakly_canonical_network_path")
+        {
+            if (util::on_win)
+            {
+                // Network locations are made absolute and normalized, not resolved.
+                const std::filesystem::path expected = LR"(\\server\share\envs\myenv)";
+                REQUIRE(
+                    fs::weakly_canonical(LR"(\\server\share\envs\..\envs\myenv)").std_path() == expected
+                );
+                REQUIRE(fs::weakly_canonical(L"//server/share/envs/myenv/").std_path() == expected);
+
+                // The error code is cleared on success.
+                std::error_code ec = std::make_error_code(std::errc::io_error);
+                REQUIRE(
+                    fs::weakly_canonical(LR"(\\server\share\envs\myenv\.)", ec).std_path() == expected
+                );
+                REQUIRE_FALSE(ec);
+            }
+        }
+
         TEST_CASE("path_has_prefix")
         {
             REQUIRE(fs::path_has_prefix("info/about.json", "info"));

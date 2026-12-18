@@ -136,20 +136,28 @@ namespace mambapy
                 py::init(
                     [](specs::ChannelResolveParams channel_params,
                        MatchSpecParser matchspec_parser,
-                       std::optional<std::uint64_t> exclude_newer_timestamp)
+                       std::optional<std::uint64_t> exclude_newer_timestamp,
+                       std::optional<ExcludeNewerPackageCutoffs> exclude_newer_package)
                     {
                         return Database(
                             channel_params,
                             Database::Settings{
                                 matchspec_parser,
-                                ExcludeNewerPolicy{ /* .global_cutoff= */ exclude_newer_timestamp },
+                                ExcludeNewerPolicy{
+                                    /* .global_cutoff= */ exclude_newer_timestamp,
+                                    // A None value exempts that package from any cutoff.
+                                    /* .per_package_cutoff= */
+                                    std::move(exclude_newer_package)
+                                        .value_or(ExcludeNewerPackageCutoffs{}),
+                                },
                             }
                         );
                     }
                 ),
                 py::arg("channel_params"),
                 py::arg("matchspec_parser") = MatchSpecParser::Libsolv,
-                py::arg("exclude_newer_timestamp") = py::none()
+                py::arg("exclude_newer_timestamp") = py::none(),
+                py::arg("exclude_newer_package") = py::none()
             )
             .def("set_logger", &Database::set_logger, py::call_guard<py::gil_scoped_acquire>())
             .def(

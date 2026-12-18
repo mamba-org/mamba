@@ -32,7 +32,7 @@ dependencies:
   - simdjson >=3.3.0
   - spdlog >=1.16.0
   - yaml-cpp >=0.8.0
-  - winreg
+  - winreg <15
   # libmamba test dependencies
   - catch2
   # micromamba dependencies

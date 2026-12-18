@@ -272,6 +272,53 @@ def test_top_level_activate_deactivate_not_initialized(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell test")
+@pytest.mark.parametrize("shell_type", ["zsh", "bash", "dash"])
+def test_hook_replaces_stale_alias(tmp_home, tmp_root_prefix, shell_type):
+    shell = shutil.which(shell_type)
+    if shell is None:
+        pytest.skip(f"{shell_type} is not available")
+
+    conda_meta = tmp_root_prefix / "conda-meta"
+    conda_meta.mkdir()
+    (conda_meta / "history").touch()
+    hook = helpers.shell("hook", "-s", "posix" if shell_type == "dash" else shell_type)
+
+    executable = Path(helpers.get_umamba()).resolve()
+    command = executable.stem
+    other_command = "micromamba" if command == "mamba" else "mamba"
+    env = {
+        **os.environ,
+        "MAMBA_HOOK": hook,
+        "MAMBA_COMMAND": command,
+        "MAMBA_OTHER_COMMAND": other_command,
+        "MAMBA_EXE": str(executable),
+    }
+    script = r"""
+alias "$MAMBA_COMMAND=$MAMBA_EXE"
+alias "$MAMBA_OTHER_COMMAND=printf other"
+eval "$MAMBA_HOOK" || exit $?
+eval "$MAMBA_HOOK" || exit $?
+alias "$MAMBA_OTHER_COMMAND" >/dev/null || exit 1
+if alias "$MAMBA_COMMAND" >/dev/null 2>&1; then
+    exit 1
+fi
+"$MAMBA_COMMAND" activate base || exit $?
+printf '%s\n' "$CONDA_PREFIX"
+"""
+    if shell_type == "bash":
+        script = "shopt -s expand_aliases\n" + script
+    result = subprocess.run(
+        [shell, "-f", "-c", script],
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
+    assert Path(result.stdout.strip()).resolve() == tmp_root_prefix.resolve()
+    assert not result.stderr
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX shell test")
 @pytest.mark.parametrize("help_option", ["--help", "-h"])
 def test_activate_help_is_not_evaluated(tmp_path, help_option):
     bash = shutil.which("bash")

@@ -67,7 +67,11 @@ namespace mamba
         }
         else
         {
-            init_shell(ctx, shell_type, fs::weakly_canonical(util::expand_home(prefix.string())));
+            init_shell(
+                ctx,
+                shell_type,
+                fs::weakly_canonical_keep_network(util::expand_home(prefix.string()))
+            );
         }
     }
 
@@ -79,7 +83,11 @@ namespace mamba
         }
         else
         {
-            deinit_shell(ctx, shell_type, fs::weakly_canonical(util::expand_home(prefix.string())));
+            deinit_shell(
+                ctx,
+                shell_type,
+                fs::weakly_canonical_keep_network(util::expand_home(prefix.string()))
+            );
         }
     }
 

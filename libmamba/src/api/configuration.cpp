@@ -592,7 +592,7 @@ namespace mamba
             if (!prefix.empty())
             {
                 prefix = util::rstrip(
-                    fs::weakly_canonical(util::expand_home(prefix.string())).string(),
+                    fs::weakly_canonical_keep_network(util::expand_home(prefix.string())).string(),
                     sep
                 );
             }
@@ -627,7 +627,7 @@ namespace mamba
                 );
             }
 
-            return { fs::weakly_canonical(std::move(prefix)) };
+            return { fs::weakly_canonical_keep_network(std::move(prefix)) };
         }
 
         auto validate_root_prefix(const fs::u8path& candidate) -> expected_t<fs::u8path>
@@ -669,7 +669,7 @@ namespace mamba
                 );
             }
 
-            return { fs::weakly_canonical(std::move(prefix)) };
+            return { fs::weakly_canonical_keep_network(std::move(prefix)) };
         }
 
         auto get_root_prefix() -> fs::u8path
@@ -700,7 +700,7 @@ namespace mamba
             // `libmamba` is installed at:
             //    - `${PREFIX}/lib/libmamba${SHLIB_EXT}`  on Unix
             //    - `${PREFIX}/Library/bin/libmamba$.dll` on Windows
-            const fs::u8path libmamba_env_prefix = fs::weakly_canonical(
+            const fs::u8path libmamba_env_prefix = fs::weakly_canonical_keep_network(
                 util::on_win ? libmamba_path.parent_path().parent_path().parent_path()
                              : libmamba_path.parent_path().parent_path()
             );
@@ -708,7 +708,7 @@ namespace mamba
             // If `libmamba` is installed in another environment than `base`, then the
             // root prefix is likely the grand-parent directory (i.e.
             // `$ROOT_PREFIX/envs/libmamba_env_prefix`).
-            const fs::u8path inferred_root_prefix = fs::weakly_canonical(
+            const fs::u8path inferred_root_prefix = fs::weakly_canonical_keep_network(
                 libmamba_env_prefix.parent_path().parent_path()
             );
 
@@ -786,7 +786,7 @@ namespace mamba
                 }
             }
 
-            prefix = fs::weakly_canonical(util::expand_home(prefix.string()));
+            prefix = fs::weakly_canonical_keep_network(util::expand_home(prefix.string()));
         }
 
         void rc_loading_hook(Configuration& config, const RCConfigLevel& level)
@@ -987,7 +987,8 @@ namespace mamba
             // Check that the values exist as directories
             for (auto& d : dirs)
             {
-                auto canonical_dir = fs::weakly_canonical(util::expand_home(d.string()), ec).string();
+                auto canonical_dir = fs::weakly_canonical_keep_network(util::expand_home(d.string()), ec)
+                                         .string();
                 if (!ec)
                 {
                     d = std::move(canonical_dir);
@@ -1028,7 +1029,7 @@ namespace mamba
         {
             for (auto& d : dirs)
             {
-                d = fs::weakly_canonical(util::expand_home(d.string())).string();
+                d = fs::weakly_canonical_keep_network(util::expand_home(d.string())).string();
                 if (fs::exists(d) && !fs::is_directory(d))
                 {
                     LOG_ERROR << "Packages dir specified is not a directory: " << d.string();

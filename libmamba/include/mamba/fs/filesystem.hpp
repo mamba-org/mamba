@@ -81,6 +81,11 @@ namespace mamba::fs
     // Maintain `\` on Windows, `/` on other platforms
     std::filesystem::path normalized_separators(std::filesystem::path path);
 
+    // Returns true if `path` is located on a network share: a UNC path (`\\server\share`,
+    // `\\?\UNC\server\share`) or a drive letter mapped to a remote location.
+    // Always false on non-Windows platforms.
+    bool is_network_path(const std::filesystem::path& path);
+
     // Returns a UTF-8 string given a standard path.
     std::string to_utf8(const std::filesystem::path& path, Utf8Options utf8_options = {});
 
@@ -1306,6 +1311,42 @@ namespace mamba::fs
     u8path weakly_canonical(const u8path& path, OtherArgs&&... args)
     {
         return std::filesystem::weakly_canonical(path, std::forward<OtherArgs>(args)...);
+    }
+
+    /**
+     * Like `weakly_canonical`, but keep a network path (see `is_network_path`) as given.
+     *
+     * On Windows, `std::filesystem::weakly_canonical` resolves a path on a network share (mapped
+     * drive, UNC path, DFS namespace) to its final location. For an existing directory this can
+     * fail with "The specified path is invalid", and for a DFS namespace it can return the
+     * namespace server that happened to answer, which then gets hardcoded in the environment
+     * (e.g. in entry point scripts). A network path is therefore made absolute and lexically
+     * normalized, but not resolved. As a consequence, a mapped drive and its UNC target, or a
+     * link on the share and its target, are not unified.
+     *
+     * Used where environment prefixes and the environment and package directories are resolved.
+     */
+    template <typename... OtherArgs>
+    u8path weakly_canonical_keep_network(const u8path& path, OtherArgs&&... args)
+    {
+        if (is_network_path(path.std_path()))
+        {
+            std::filesystem::path result = std::filesystem::absolute(
+                path.std_path(),
+                std::forward<OtherArgs>(args)...
+            );
+            result = result.lexically_normal();
+            // Drop a trailing separator, as `weakly_canonical` does for an existing directory.
+            if (!result.has_filename() && result.has_relative_path())
+            {
+                result = result.parent_path();
+            }
+            return result;
+        }
+        else
+        {
+            return weakly_canonical(path, std::forward<OtherArgs>(args)...);
+        }
     }
 
     /**

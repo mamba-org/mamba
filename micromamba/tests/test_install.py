@@ -1,8 +1,12 @@
+import hashlib
+import io
+import json
 import os
 import platform
 import shutil
 import subprocess
 import sys
+import tarfile
 from pathlib import Path
 from packaging.version import Version
 
@@ -1168,3 +1172,125 @@ def test_update_all_with_uv_and_no_pip(tmp_home, tmp_root_prefix, tmp_path):
 
     packages = helpers.umamba_list("-n", env_name, "--json")
     assert any(p["name"] == "tomli" and Version(p["version"]) > Version("2.0.1") for p in packages)
+
+
+def _write_noarch_package(channel: Path, name: str, version: str, files: dict, depends=()):
+    """Write a ``noarch: generic`` package with the given ``{path: (content, mode)}`` files."""
+    index = {
+        "name": name,
+        "version": version,
+        "build": "0",
+        "build_number": 0,
+        "depends": list(depends),
+        "noarch": "generic",
+        "subdir": "noarch",
+        "license": "BSD-3-Clause",
+    }
+    paths = [
+        {
+            "_path": path,
+            "path_type": "hardlink",
+            "sha256": hashlib.sha256(content).hexdigest(),
+            "size_in_bytes": len(content),
+        }
+        for path, (content, _) in files.items()
+    ]
+    info_files = {
+        "info/index.json": (json.dumps(index).encode(), 0o644),
+        "info/files": ("\n".join(files).encode() + b"\n", 0o644),
+        "info/paths.json": (json.dumps({"paths": paths, "paths_version": 1}).encode(), 0o644),
+    }
+
+    subdir = channel / "noarch"
+    subdir.mkdir(parents=True, exist_ok=True)
+    filename = f"{name}-{version}-0.tar.bz2"
+    with tarfile.open(subdir / filename, "w:bz2") as tar:
+        for path, (content, mode) in {**info_files, **files}.items():
+            info = tarfile.TarInfo(path)
+            info.size = len(content)
+            info.mode = mode
+            tar.addfile(info, io.BytesIO(content))
+
+    data = (subdir / filename).read_bytes()
+    repodata_file = subdir / "repodata.json"
+    repodata = (
+        json.loads(repodata_file.read_text())
+        if repodata_file.exists()
+        else {"info": {"subdir": "noarch"}, "packages": {}}
+    )
+    repodata["packages"][filename] = {
+        **index,
+        "md5": hashlib.md5(data).hexdigest(),
+        "sha256": hashlib.sha256(data).hexdigest(),
+        "size": len(data),
+    }
+    repodata_file.write_text(json.dumps(repodata))
+
+
+@pytest.mark.skipif(
+    platform.system() == "Windows", reason="A running executable cannot be replaced on Windows"
+)
+def test_post_link_script_after_self_replacement(tmp_home, tmp_root_prefix, tmp_path):
+    """Post-link scripts must still run when the transaction replaces the running executable.
+
+    On Linux, ``/proc/self/exe`` points to ``<path> (deleted)`` once the running executable
+    has been replaced, which used to break the activation wrapper of post-link scripts
+    executed in the same transaction (e.g. when mamba upgrades itself).
+    """
+    umamba = Path(helpers.get_umamba()).resolve()
+    exe_name = umamba.name
+    channel = tmp_path / "channel"
+    prefix = tmp_path / "env"
+    marker = prefix / "post-link-marker"
+
+    # Stand-in for the package shipping the mamba executable: a shim forwarding to the
+    # executable under test, so that the post-link activation wrapper can call it.
+    shim = f'#!/bin/sh\nexec "{umamba}" "$@"\n'.encode()
+    for version in ("1.0", "2.0"):
+        _write_noarch_package(channel, "fake-self", version, {f"bin/{exe_name}": (shim, 0o755)})
+
+    post_link = f'echo "post-link ran" > "$PREFIX/{marker.name}"\n'.encode()
+    _write_noarch_package(
+        channel,
+        "postlinkpkg",
+        "1.0",
+        {"bin/.postlinkpkg-post-link.sh": (post_link, 0o755)},
+        depends=["fake-self"],
+    )
+    (channel / "linux-64").mkdir()
+    (channel / "linux-64" / "repodata.json").write_text(
+        json.dumps({"info": {"subdir": "linux-64"}, "packages": {}})
+    )
+
+    channel_args = ["--override-channels", "-c", channel.as_uri()]
+    helpers.create("-p", prefix, "fake-self=1.0", *channel_args, no_dry_run=True)
+
+    # Run a copy of the real executable from the location owned by ``fake-self``, so that
+    # the transaction below removes it from disk while it is running.
+    self_exe = prefix / "bin" / exe_name
+    self_exe.unlink()
+    shutil.copy2(umamba, self_exe)
+
+    env = dict(os.environ)
+    # Shared builds may rely on a relative RPATH to find their libraries.
+    env["LD_LIBRARY_PATH"] = os.pathsep.join(
+        filter(None, [str(umamba.parent.parent / "lib"), env.get("LD_LIBRARY_PATH")])
+    )
+    p = subprocess.run(
+        [
+            str(self_exe),
+            "install",
+            "-y",
+            "-p",
+            str(prefix),
+            "fake-self=2.0",
+            "postlinkpkg",
+            *channel_args,
+        ],
+        capture_output=True,
+        text=True,
+        env=env,
+    )
+    assert p.returncode == 0, p.stderr
+    assert "(deleted)" not in p.stdout + p.stderr
+    assert marker.exists(), p.stdout + p.stderr

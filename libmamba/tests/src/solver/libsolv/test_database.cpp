@@ -40,6 +40,63 @@ namespace
 {
     using PackageInfo = specs::PackageInfo;
 
+    TEST_CASE("Distinguish authored and injected Python dependencies", "[mamba::solver::libsolv]")
+    {
+        const bool authored = GENERATE(false, true);
+        const bool serialized = GENERATE(false, true);
+        const auto version = GENERATE(std::string("1.5"), std::string("3.12.0"));
+        auto records = std::array{ mkpkg("python", version), mkpkg("pip", "24.0") };
+        for (auto& pkg : records)
+        {
+            pkg.package_url = "https://example.com/linux-64/" + pkg.name + ".conda";
+            pkg.defaulted_keys = { std::string(specs::defaulted_key::initialized) };
+        }
+        auto available = records;
+        if (authored)
+        {
+            available[0].dependencies = { "pip" };
+            available[1].dependencies = { "python" };
+        }
+
+        auto db = libsolv::Database({});
+        auto repo = db.add_repo_from_packages(available, "channel", libsolv::PipAsPythonDependency::Yes);
+        CAPTURE(authored, serialized, version);
+        if (serialized)
+        {
+            auto tmp_dir = TemporaryDirectory();
+            auto path = tmp_dir.path() / "repodata.solv";
+            const auto origin = libsolv::RepodataOrigin{ "https://example.com", "etag", "mod" };
+            REQUIRE(db.native_serialize_repo(repo, path, origin).has_value());
+            db.remove_repo(repo);
+            auto read = db.add_repo_from_native_serialization(
+                path,
+                origin,
+                "channel",
+                libsolv::PipAsPythonDependency::Yes
+            );
+            REQUIRE(read.has_value());
+            repo = read.value();
+        }
+
+        REQUIRE(db.find_repodata_package(records[0]).value().dependencies == available[0].dependencies);
+        REQUIRE(db.find_repodata_package(records[1]).value().dependencies == available[1].dependencies);
+
+        // PackageInfo is also what transactions receive when linking cached packages.
+        bool matched_pip = false;
+        db.for_each_package_in_repo(
+            repo,
+            [&](const PackageInfo& pkg)
+            {
+                if (pkg.name == "pip")
+                {
+                    matched_pip = true;
+                    REQUIRE(pkg.dependencies == available[1].dependencies);
+                }
+            }
+        );
+        REQUIRE(matched_pip);
+    }
+
     TEST_CASE("Create a database", "[mamba::solver][mamba::solver::libsolv]")
     {
         const auto matchspec_parser = GENERATE(

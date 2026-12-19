@@ -157,8 +157,31 @@ namespace mamba
         const PrefixData& prefix
     ) -> solver::libsolv::RepoInfo
     {
+        return load_installed_packages_in_database(ctx, database, prefix, false);
+    }
+
+    auto load_installed_packages_in_database(
+        const Context& ctx,
+        solver::libsolv::Database& database,
+        const PrefixData& prefix,
+        bool refresh_repodata
+    ) -> solver::libsolv::RepoInfo
+    {
         // TODO(C++20): We could do a PrefixData range that returns packages without storing them.
         auto pkgs = prefix.sorted_records();
+
+        // Resolve against current channel metadata while keeping the on-disk prefix records intact.
+        if (refresh_repodata)
+        {
+            for (auto& installed : pkgs)
+            {
+                if (auto repodata = database.find_repodata_package(installed))
+                {
+                    installed.dependencies = std::move(repodata->dependencies);
+                    installed.constrains = std::move(repodata->constrains);
+                }
+            }
+        }
 
         // When prefix_data_interoperability is enabled, include pip packages in the solver database
         // so they can be removed when replaced by conda packages. The solver will handle conflicts

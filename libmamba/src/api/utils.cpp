@@ -690,7 +690,7 @@ namespace mamba
             throw std::runtime_error(maybe_prefix_data.error().what());
         }
         PrefixData prefix_data = std::move(maybe_prefix_data).value();
-        load_installed_packages_in_database(ctx, db, prefix_data);
+        load_installed_packages_in_database(ctx, db, prefix_data, /* refresh_repodata= */ true);
         return prefix_data;
     }
 

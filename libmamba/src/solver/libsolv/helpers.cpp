@@ -4,6 +4,7 @@
 //
 // The full license is in the file LICENSE, distributed with this software.
 
+#include <algorithm>
 #include <string>
 #include <string_view>
 #include <type_traits>
@@ -40,6 +41,24 @@
 
 namespace mamba::solver::libsolv
 {
+    namespace
+    {
+        constexpr auto pip_dependency_origin_key = std::string_view("solvable:pip_dependency_origin");
+
+        constexpr auto solv_tool_version(bool pip_added) -> const char*
+        {
+            // Old native indexes with injected edges lack the original dependency provenance.
+            return pip_added ? "2.1_" LIBSOLV_VERSION_STRING : MAMBA_SOLV_VERSION;
+        }
+
+        enum class PipDependencyOrigin : std::uint64_t
+        {
+            Unknown,
+            Repodata,
+            Injected,
+        };
+    }
+
     void set_solvable(
         solv::ObjPool& pool,
         solv::ObjSolvableView solv,
@@ -132,6 +151,13 @@ namespace mamba::solver::libsolv
             const auto deps = s.dependencies();
             out.dependencies.reserve(deps.size());
             std::transform(deps.cbegin(), deps.cend(), std::back_inserter(out.dependencies), dep_to_str);
+            const auto pip_dependency = pip_dependency_to_inject(s);
+            if (!pip_dependency.empty() && !pip_dependency_was_injected(pool, s).value_or(true)
+                && std::ranges::find(out.dependencies, pip_dependency) == out.dependencies.end())
+            {
+                // Adding a prerequisite can move an authored dependency past the libsolv marker.
+                out.dependencies.emplace_back(pip_dependency);
+            }
         }
         {
             const auto cons = s.constraints();
@@ -774,8 +800,6 @@ namespace mamba::solver::libsolv
         bool expected_pip_added
     ) -> expected_t<solv::ObjRepoView>
     {
-        static constexpr auto expected_binary_version = std::string_view(MAMBA_SOLV_VERSION);
-
         LOG_INFO << "Attempting to read libsolv solv file " << filename << " for repo "
                  << repo.name();
 
@@ -788,9 +812,7 @@ namespace mamba::solver::libsolv
         }
 
         {
-            auto j = nlohmann::json(expected);
-            j["tool_version"] = expected_binary_version;
-            LOG_INFO << "Expecting solv metadata : " << j.dump();
+            LOG_INFO << "Expecting solv metadata : " << nlohmann::json(expected).dump();
         }
 
         auto lock = LockFile(filename);
@@ -819,8 +841,9 @@ namespace mamba::solver::libsolv
                 [&]() -> expected_t<solv::ObjRepoView>
                 {
                     auto read_binary_version = repo.tool_version();
+                    const bool read_pip_added = repo.pip_added();
 
-                    if (read_binary_version != expected_binary_version)
+                    if (read_binary_version != solv_tool_version(read_pip_added))
                     {
                         repo.clear(/* reuse_ids= */ true);
                         return make_unexpected(
@@ -850,7 +873,6 @@ namespace mamba::solver::libsolv
                         );
                     }
 
-                    const bool read_pip_added = repo.pip_added();
                     if (expected_pip_added != read_pip_added)
                     {
                         if (expected_pip_added)
@@ -882,7 +904,7 @@ namespace mamba::solver::libsolv
         repo.set_url(metadata.url);
         repo.set_etag(metadata.etag);
         repo.set_mod(metadata.mod);
-        repo.set_tool_version(MAMBA_SOLV_VERSION);
+        repo.set_tool_version(solv_tool_version(repo.pip_added()));
         repo.internalize();
 
         fs::create_directories(filename.parent_path());
@@ -936,6 +958,20 @@ namespace mamba::solver::libsolv
         );
     }
 
+    auto pip_dependency_to_inject(solv::ObjSolvableViewConst solvable) -> std::string_view
+    {
+        if (solvable.name() == "python" && !solvable.version().empty()
+            && solvable.version().front() >= '2')
+        {
+            return "pip";
+        }
+        if (solvable.name() == "pip")
+        {
+            return "python";
+        }
+        return {};
+    }
+
     void add_pip_as_python_dependency(solv::ObjPool& pool, solv::ObjRepoView repo)
     {
         // If the repository does not contain any ``pip`` solvable, injecting a mandatory
@@ -967,20 +1003,53 @@ namespace mamba::solver::libsolv
             pool_add_matchspec(pool, "python", MatchSpecParser::Libsolv).value();
         const solv::DependencyId pip_id =  //
             pool_add_matchspec(pool, "pip", MatchSpecParser::Libsolv).value();
+        const auto origin_key = pool.add_string(pip_dependency_origin_key);
+        const auto add_dependency =
+            [&](solv::ObjSolvableView s, solv::DependencyId dep, solv::DependencyMarker marker)
+        {
+            const auto deps = s.dependencies();
+            const auto origin = (std::ranges::find(deps, dep) != deps.end())
+                                    ? PipDependencyOrigin::Repodata
+                                    : PipDependencyOrigin::Injected;
+            ::solvable_set_num(s.raw(), origin_key, static_cast<std::uint64_t>(origin));
+            s.add_dependency(dep, marker);
+        };
         repo.for_each_solvable(
             [&](solv::ObjSolvableView s)
             {
-                if ((s.name() == "python") && !s.version().empty() && (s.version()[0] >= '2'))
+                const auto dependency = pip_dependency_to_inject(s);
+                if (dependency == "pip")
                 {
-                    s.add_dependency(pip_id);
+                    add_dependency(s, pip_id, 0);
                 }
-                if (s.name() == "pip")
+                else if (dependency == "python")
                 {
-                    s.add_dependency(python_id, SOLVABLE_PREREQMARKER);
+                    add_dependency(s, python_id, SOLVABLE_PREREQMARKER);
                 }
             }
         );
         repo.set_pip_added(true);
+    }
+
+    auto pip_dependency_was_injected(const solv::ObjPool& pool, solv::ObjSolvableViewConst solvable)
+        -> std::optional<bool>
+    {
+        const auto key = pool.find_string(pip_dependency_origin_key);
+        if (!key)
+        {
+            return std::nullopt;
+        }
+        switch (static_cast<PipDependencyOrigin>(
+            ::solvable_lookup_num(const_cast<::Solvable*>(solvable.raw()), *key, 0)
+        ))
+        {
+            case PipDependencyOrigin::Repodata:
+                return false;
+            case PipDependencyOrigin::Injected:
+                return true;
+            default:
+                return std::nullopt;
+        }
     }
 
     auto

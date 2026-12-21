@@ -76,9 +76,7 @@ namespace mamba::fs
 
         // A drive letter, possibly mapped to a network share. Anything else before the colon
         // (e.g. `0:` or `?:`) is not a drive.
-        const auto is_drive_letter = [](wchar_t c)
-        { return (c >= L'A' && c <= L'Z') || (c >= L'a' && c <= L'z'); };
-        if (native.size() >= 2 && is_drive_letter(native[0]) && native[1] == L':')
+        if (native.size() >= 2 && util::is_alpha(native[0]) && native[1] == L':')
         {
             const std::wstring drive_root = std::wstring(native.substr(0, 2)) + L"\\";
             return ::GetDriveTypeW(drive_root.c_str()) == DRIVE_REMOTE;

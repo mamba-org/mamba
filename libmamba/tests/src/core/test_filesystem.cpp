@@ -497,6 +497,16 @@ namespace mamba
                 REQUIRE_FALSE(fs::is_network_path(LR"(C:\)"));
                 REQUIRE_FALSE(fs::is_network_path(LR"(\\?\C:\dir)"));
                 REQUIRE_FALSE(fs::is_network_path(LR"(\\.\C:\dir)"));
+
+                // Malformed paths with a colon in second position, but no drive letter before it.
+                REQUIRE_FALSE(fs::is_network_path(L"0:something"));
+                REQUIRE_FALSE(fs::is_network_path(L"?:something/something"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\?\0:\dir)"));
+                // A rooted path without a drive is on the drive of the current directory.
+                REQUIRE(
+                    fs::is_network_path(L"/:something")
+                    == fs::is_network_path(std::filesystem::current_path())
+                );
             }
             else
             {
@@ -507,9 +517,20 @@ namespace mamba
 
         TEST_CASE("weakly_canonical_keep_network")
         {
-            // Other paths are resolved as by `weakly_canonical`.
-            const fs::u8path local = fs::temp_directory_path() / "envs" / ".." / "envs" / "myenv";
-            REQUIRE(fs::weakly_canonical_keep_network(local) == fs::weakly_canonical(local));
+            // The temporary directory is usually local, but nothing guarantees that.
+            const fs::u8path tmp = fs::temp_directory_path() / "envs" / ".." / "envs" / "myenv";
+            if (fs::is_network_path(tmp.std_path()))
+            {
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(tmp).std_path()
+                    == std::filesystem::absolute(tmp.std_path()).lexically_normal()
+                );
+            }
+            else
+            {
+                // Other paths are resolved as by `weakly_canonical`.
+                REQUIRE(fs::weakly_canonical_keep_network(tmp) == fs::weakly_canonical(tmp));
+            }
 
             if (util::on_win)
             {

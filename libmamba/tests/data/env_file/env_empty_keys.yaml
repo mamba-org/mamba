@@ -1,0 +1,6 @@
+name:
+channels:
+dependencies:
+  - test1
+  - pip:
+variables:

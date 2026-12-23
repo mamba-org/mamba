@@ -207,3 +207,52 @@ def tmp_xtensor_env(tmp_prefix: pathlib.Path) -> Generator[pathlib.Path, None, N
     """An activated environment with Xtensor installed."""
     helpers.install("-c", "conda-forge", "--json", "xtensor", no_dry_run=True)
     yield tmp_prefix
+
+
+@pytest.fixture(scope="module")
+def module_root_prefix(
+    request, tmp_path_factory: pytest.TempPathFactory
+) -> Generator[pathlib.Path, None, None]:
+    """A root prefix shared by the tests of a module.
+
+    The directory is not used automatically when calling this fixture.
+    """
+    root_prefix = tmp_path_factory.mktemp("mamba")
+
+    yield root_prefix
+
+    # Same cleanup as in ``tmp_root_prefix``
+    on_ci = "CI" in os.environ
+    if not request.config.getoption("--no-eager-clean"):
+        try:
+            helpers.rmtree(root_prefix)
+        # Silence possible cleanup exceptions on CI, weird things happening there
+        except Exception as e:
+            if not on_ci:
+                raise e
+
+
+@pytest.fixture
+def module_xtensor_env(
+    tmp_home: pathlib.Path,
+    tmp_clean_env: None,
+    tmp_pkgs_dirs: pathlib.Path,
+    module_root_prefix: pathlib.Path,
+) -> pathlib.Path:
+    """An activated environment with Xtensor installed, shared by the tests of a module.
+
+    The first test that uses this fixture creates the environment, the next ones reuse it.
+    Only use it in tests that do not modify the environment.
+    """
+    os.environ["MAMBA_ROOT_PREFIX"] = str(module_root_prefix)
+    os.environ["CONDA_PKGS_DIRS"] = str(tmp_pkgs_dirs)
+
+    env_name = "xtensor-env"
+    prefix = module_root_prefix / "envs" / env_name
+    if not any(prefix.glob("conda-meta/xtensor-*.json")):
+        helpers.create("-n", env_name, no_dry_run=True, use_target_platform=False)
+        helpers.install("-n", env_name, "--json", "xtensor", no_dry_run=True)
+
+    # os.environ restored by tmp_clean_env and tmp_environ
+    os.environ["CONDA_PREFIX"] = str(prefix)
+    return prefix

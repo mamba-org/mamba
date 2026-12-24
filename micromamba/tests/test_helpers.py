@@ -1,3 +1,4 @@
+import os
 import subprocess
 import sys
 
@@ -82,3 +83,41 @@ def test_subprocess_run_raises_failure(monkeypatch, tmp_path, message, expected_
         helpers.subprocess_run(sys.executable, "-c", failing_script, str(runs), "9", message)
 
     assert runs.read_text() == expected_runs
+
+
+@pytest.fixture
+def installed_specs(monkeypatch):
+    """Record the specs of the installed environments, without creating them."""
+    installed = []
+
+    def install(*args, **kwargs):
+        # The arguments are ``-n``, the name, ``--json`` and the specs
+        installed.append(args[3:])
+
+    monkeypatch.setattr(helpers, "create", lambda *args, **kwargs: None)
+    monkeypatch.setattr(helpers, "install", install)
+    return installed
+
+
+def test_module_env_reuses_environment(module_env, installed_specs):
+    first = module_env("xtl", "yaml")
+    other = module_env("xtl")
+    assert first != other
+    assert os.environ["CONDA_PREFIX"] == str(other)
+
+    assert module_env("xtl", "yaml") == first
+    assert os.environ["CONDA_PREFIX"] == str(first)
+    assert installed_specs == [("xtl", "yaml"), ("xtl",)]
+
+
+def test_module_env_does_not_reuse_failed_environment(module_env, installed_specs, monkeypatch):
+    def failing_install(*args, **kwargs):
+        raise subprocess.CalledProcessError(1, args)
+
+    with monkeypatch.context() as m:
+        m.setattr(helpers, "install", failing_install)
+        with pytest.raises(subprocess.CalledProcessError):
+            module_env("xsimd")
+
+    module_env("xsimd")
+    assert installed_specs == [("xsimd",)]

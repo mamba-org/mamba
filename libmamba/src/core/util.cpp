@@ -62,9 +62,11 @@ extern "C"
 #include "mamba/specs/match_spec.hpp"
 #include "mamba/util/build.hpp"
 #include "mamba/util/environment.hpp"
+#include "mamba/util/path_manip.hpp"
 #include "mamba/util/random.hpp"
 #include "mamba/util/string.hpp"
 #include "mamba/util/url.hpp"
+#include "mamba/util/url_manip.hpp"
 
 namespace mamba
 {
@@ -1663,28 +1665,25 @@ namespace mamba
     {
         bool is_local_path(std::string_view word)
         {
-            const bool has_drive = word.size() > 2
-                                   && std::isalpha(static_cast<unsigned char>(word[0]))
-                                   && word[1] == ':' && (word[2] == '/' || word[2] == '\\');
             // A leading "//" may be a URL without its scheme.
-            const bool is_absolute = word.starts_with("/") && !word.starts_with("//");
-            return has_drive || is_absolute || word.starts_with("~/") || word.starts_with("./")
-                   || word.starts_with("../") || word.starts_with("file://");
+            return util::is_file_uri(word)
+                   || (util::is_explicit_path(word) && !word.starts_with("//"));
         }
 
         // Mask tokens word by word, so that a "t" directory in a local path is not taken
         // for the start of a token.
         std::string hide_tokens(std::string_view str)
         {
-            static constexpr std::string_view delimiters = " \t\r\n\"'";
+            const auto is_delimiter = [](char c)
+            { return util::contains(std::string_view(" \t\r\n\"'"), c); };
+            const auto is_not_delimiter = [&](char c) { return !is_delimiter(c); };
+
             std::string out;
-            std::size_t pos = 0;
-            while (pos < str.size())
+            while (!str.empty())
             {
-                const auto start = std::min(str.find_first_not_of(delimiters, pos), str.size());
-                const auto end = std::min(str.find_first_of(delimiters, start), str.size());
-                const auto word = str.substr(start, end - start);
-                out += str.substr(pos, start - pos);
+                const auto [delimiters, rest] = util::lstrip_if_parts(str, is_delimiter);
+                const auto [word, tail] = util::lstrip_if_parts(rest, is_not_delimiter);
+                out += delimiters;
                 if (is_local_path(word))
                 {
                     out += word;
@@ -1693,7 +1692,7 @@ namespace mamba
                 {
                     out += std::regex_replace(std::string(word), token_regex(), "/t/*****");
                 }
-                pos = end;
+                str = tail;
             }
             return out;
         }

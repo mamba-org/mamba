@@ -29,6 +29,27 @@ def test_channel_context():
     assert len(cc.params().custom_channels) == 0
 
 
+def test_load_installed_packages_keeps_prefix_dependencies(tmp_path):
+    ctx = libmambapy.Context()
+    cc = libmambapy.ChannelContext.make_simple(ctx)
+    db = libmambapy.solver.libsolv.Database(cc.params())
+    prefix = libmambapy.PrefixData(str(tmp_path), cc)
+    url = "https://example.org/noarch/pkg-1-0.conda"
+    prefix.add_packages(
+        [libmambapy.specs.PackageInfo(name="pkg", package_url=url, depends=["old"])]
+    )
+    db.add_repo_from_packages(
+        [libmambapy.specs.PackageInfo(name="pkg", package_url=url, depends=["new"])],
+        name="channel",
+    )
+
+    repo = libmambapy.load_installed_packages_in_database(
+        context=ctx, database=db, prefix_data=prefix
+    )
+    pkg = next(p for p in db.packages_in_repo(repo) if p.name == "pkg")
+    assert pkg.dependencies == ["old"]
+
+
 def test_context_survives_interpreter_shutdown():
     # Regression for mamba-org/mamba#4378 / conda/constructor#1319:
     # destroying Context while the process exits must not segfault.

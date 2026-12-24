@@ -35,5 +35,12 @@ namespace mamba
         solver::libsolv::Database& database,
         const PrefixData& prefix
     ) -> solver::libsolv::RepoInfo;
+
+    auto load_installed_packages_in_database(
+        const Context& ctx,
+        solver::libsolv::Database& database,
+        const PrefixData& prefix,
+        bool refresh_repodata
+    ) -> solver::libsolv::RepoInfo;
 }
 #endif

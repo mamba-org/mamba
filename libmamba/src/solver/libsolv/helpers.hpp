@@ -93,6 +93,13 @@ namespace mamba::solver::libsolv
 
     void add_pip_as_python_dependency(solv::ObjPool& pool, solv::ObjRepoView repo);
 
+    [[nodiscard]] auto pip_dependency_to_inject(solv::ObjSolvableViewConst solvable)
+        -> std::string_view;
+
+    [[nodiscard]] auto
+    pip_dependency_was_injected(const solv::ObjPool& pool, solv::ObjSolvableViewConst solvable)
+        -> std::optional<bool>;
+
     /**
      * Make parameters to use as a namespace dependency.
      *

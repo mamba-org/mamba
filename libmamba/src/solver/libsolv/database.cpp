@@ -4,6 +4,7 @@
 //
 // The full license is in the file LICENSE, distributed with this software.
 
+#include <algorithm>
 #include <exception>
 #include <iostream>
 #include <string_view>
@@ -233,10 +234,6 @@ namespace mamba::solver::libsolv
                 {
                     p_repo.set_url(expected.url);
                     set_solvables_url(p_repo, expected.url, channel_id);
-                    if (add == PipAsPythonDependency::Yes)
-                    {
-                        add_pip_as_python_dependency(pool(), p_repo);
-                    }
                     p_repo.internalize();
                     return RepoInfo(p_repo.raw());
                 }
@@ -439,4 +436,70 @@ namespace mamba::solver::libsolv
         );
         return found;
     };
+
+    auto Database::find_repodata_package(const specs::PackageInfo& installed)
+        -> std::optional<specs::PackageInfo>
+    {
+        if (installed.package_url.empty())
+        {
+            return {};
+        }
+
+        const auto conflicting_hash = [](std::string_view lhs, std::string_view rhs)
+        { return !lhs.empty() && !rhs.empty() && (lhs != rhs); };
+        auto spec = specs::MatchSpec();
+        spec.set_name(specs::MatchSpec::NameSpec(installed.name));
+        std::optional<specs::PackageInfo> result;
+
+        for (const auto id : packages_matching_ids(spec))
+        {
+            const auto s = pool().get_solvable(static_cast<solv::SolvableId>(id)).value();
+            if (s.url() != installed.package_url || conflicting_hash(s.sha256(), installed.sha256)
+                || conflicting_hash(s.md5(), installed.md5))
+            {
+                continue;
+            }
+            const auto repo = solv::ObjRepoViewConst(*s.raw()->repo);
+            // Offline repositories assembled from package caches have historical metadata.
+            if (repo.name() == "installed")
+            {
+                continue;
+            }
+            auto candidate = make_package_info(pool(), s);
+            if (candidate.defaulted_keys.size() != 1
+                || candidate.defaulted_keys.front() != specs::defaulted_key::initialized)
+            {
+                continue;
+            }
+
+            const auto pip_dependency = pip_dependency_to_inject(s);
+            if (!pip_dependency.empty() && repo.pip_added()
+                && pip_dependency_was_injected(pool(), s).value_or(true))
+            {
+                // Keep the installed record's knowledge of a synthetic bare dependency.
+                const bool already_required = std::ranges::find(installed.dependencies, pip_dependency)
+                                              != installed.dependencies.end();
+                if (already_required)
+                {
+                    if (std::ranges::find(candidate.dependencies, pip_dependency)
+                        == candidate.dependencies.end())
+                    {
+                        candidate.dependencies.emplace_back(pip_dependency);
+                    }
+                }
+                else
+                {
+                    std::erase(candidate.dependencies, pip_dependency);
+                }
+            }
+            if (result
+                && (result->dependencies != candidate.dependencies
+                    || result->constrains != candidate.constrains))
+            {
+                return {};
+            }
+            result = std::move(candidate);
+        }
+        return result;
+    }
 }

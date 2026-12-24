@@ -86,12 +86,8 @@ def test_list_no_json(
 @pytest.mark.parametrize("canonical_flag", ["", "-c", "--canonical"])
 @pytest.mark.parametrize("export_flag", ["", "-e", "--export"])
 @pytest.mark.parametrize("env_selector", ["", "name", "prefix"])
-@pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)
 def test_list_subcommands(
-    tmp_home,
-    tmp_root_prefix,
-    tmp_env_name,
-    tmp_xtensor_env,
+    module_xtensor_env,
     env_selector,
     explicit_flag,
     md5_flag,
@@ -101,9 +97,9 @@ def test_list_subcommands(
 ):
     args = []
     if env_selector == "prefix":
-        args += ["-p", tmp_xtensor_env]
+        args += ["-p", module_xtensor_env]
     elif env_selector == "name":
-        args += ["-n", tmp_env_name]
+        args += ["-n", module_xtensor_env.name]
     args += [explicit_flag, md5_flag, sha256_flag, canonical_flag, export_flag]
 
     if (explicit_flag == "--explicit") and (md5_flag == "--md5") and (sha256_flag == "--sha256"):

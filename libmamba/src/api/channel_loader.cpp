@@ -877,6 +877,12 @@ namespace mamba
                         full_repos_for_shard_roots.push_back(repo);
                     }
                 }
+                else if (result.error().error_code()
+                         == mamba_error_code::repodata_memory_allocation_failed)
+                {
+                    // The JSON cache can still be used after memory becomes available.
+                    error_list.push_back(std::move(result).error());
+                }
                 else if (is_retry)
                 {
                     // Already retried once, report error and exit
@@ -1107,6 +1113,18 @@ namespace mamba
                 error_list,
                 python_minor_version_for_prefilter
             );
+
+            if (std::ranges::any_of(
+                    error_list,
+                    [](const auto& error)
+                    {
+                        return error.error_code()
+                               == mamba_error_code::repodata_memory_allocation_failed;
+                    }
+                ))
+            {
+                return tl::unexpected(mamba_aggregated_error(std::move(error_list), false));
+            }
 
             if (loading_failed)
             {

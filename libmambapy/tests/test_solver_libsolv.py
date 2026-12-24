@@ -351,6 +351,113 @@ def test_Database_exclude_newer_timestamp_repodata_without_timestamps(tmp_path):
     assert {pkg.name for pkg in pkgs} == {"pkg-no-ts-a", "pkg-no-ts-b"}
 
 
+def _pkg(name, timestamp, version="1.0"):
+    pkg = libmambapy.specs.PackageInfo(name=name)
+    pkg.version = version
+    pkg.timestamp = timestamp
+    return pkg
+
+
+def _names(db, repo):
+    return sorted(p.name for p in db.packages_in_repo(repo))
+
+
+def test_Database_exclude_newer_package_exempts_and_tightens():
+    db = libsolv.Database(
+        libmambapy.specs.ChannelResolveParams(),
+        exclude_newer_timestamp=2000,
+        exclude_newer_package={"exempt-pkg": None, "strict-pkg": 500, "absent-pkg": 1},
+    )
+    repo = db.add_repo_from_packages(
+        [
+            _pkg("exempt-pkg", 3000),
+            _pkg("strict-pkg", 1000),
+            _pkg("other-pkg", 1000),
+            _pkg("new-pkg", 3000),
+        ],
+        name="test",
+    )
+    assert _names(db, repo) == ["exempt-pkg", "other-pkg"]
+
+
+def test_Database_exclude_newer_package_without_global_cutoff():
+    db = libsolv.Database(
+        libmambapy.specs.ChannelResolveParams(),
+        exclude_newer_package={"strict-pkg": 500},
+    )
+    repo = db.add_repo_from_packages(
+        [_pkg("strict-pkg", 1000), _pkg("other-pkg", 9999)], name="test"
+    )
+    assert _names(db, repo) == ["other-pkg"]
+
+
+def test_Database_exclude_newer_package_boundary_and_zero_timestamp():
+    db = libsolv.Database(
+        libmambapy.specs.ChannelResolveParams(),
+        exclude_newer_package={"at-cutoff": 1000, "no-timestamp": 1000},
+    )
+    repo = db.add_repo_from_packages(
+        [_pkg("at-cutoff", 1000), _pkg("no-timestamp", 0)], name="test"
+    )
+    assert _names(db, repo) == ["at-cutoff", "no-timestamp"]
+
+
+def test_Database_exclude_newer_package_none_means_no_overrides():
+    db = libsolv.Database(
+        libmambapy.specs.ChannelResolveParams(),
+        exclude_newer_timestamp=2000,
+        exclude_newer_package=None,
+    )
+    repo = db.add_repo_from_packages([_pkg("old-pkg", 1000), _pkg("new-pkg", 3000)], name="test")
+    assert _names(db, repo) == ["old-pkg"]
+
+
+def test_Database_exclude_newer_package_repodata(tmp_path):
+    def record(name, version, timestamp, indexed_timestamp):
+        return {
+            "name": name,
+            "version": version,
+            "build": "bld",
+            "build_number": 0,
+            "subdir": "linux-64",
+            "depends": [],
+            "timestamp": timestamp,
+            "indexed_timestamp": indexed_timestamp,
+        }
+
+    repodata_file = tmp_path / "repodata.json"
+    with open(repodata_file, "w+") as f:
+        json.dump(
+            {
+                "packages": {
+                    # Exempt: kept although its indexed_timestamp is past the global cutoff.
+                    "exempt-pkg-1.0-bld.tar.bz2": record("exempt-pkg", "1.0", 1000, 3000),
+                    # timestamp and indexed_timestamp disagree; indexed_timestamp must decide.
+                    "strict-pkg-1.0-bld.tar.bz2": record("strict-pkg", "1.0", 3000, 1000),
+                    # Under the global cutoff, but past this package's stricter one.
+                    "strict-pkg-2.0-bld.tar.bz2": record("strict-pkg", "2.0", 1000, 1800),
+                },
+                "packages.conda": {},
+            },
+            f,
+        )
+
+    db = libsolv.Database(
+        libmambapy.specs.ChannelResolveParams(),
+        exclude_newer_timestamp=2000,
+        exclude_newer_package={"exempt-pkg": None, "strict-pkg": 1500},
+    )
+    repo = db.add_repo_from_repodata_json(
+        repodata_file,
+        "https://example.com/linux-64",
+        "test-channel",
+    )
+    assert sorted((p.name, p.version) for p in db.packages_in_repo(repo)) == [
+        ("exempt-pkg", "1.0"),
+        ("strict-pkg", "1.0"),
+    ]
+
+
 @pytest.fixture
 def tmp_repodata_json(tmp_path):
     file = tmp_path / "repodata.json"

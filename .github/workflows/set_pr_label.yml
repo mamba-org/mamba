@@ -7,7 +7,6 @@ on:
       - edited
 
 permissions:
-  contents: read
   issues: write
   pull-requests: write
 
@@ -15,9 +14,6 @@ jobs:
   set_label:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
       - name: Assign label based on PR title
         uses: actions/github-script@v9
         with:

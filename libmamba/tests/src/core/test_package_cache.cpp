@@ -5,6 +5,10 @@
 // The full license is in the file LICENSE, distributed with this software.
 
 #include <fstream>
+#include <latch>
+#include <string>
+#include <thread>
+#include <vector>
 
 #include <catch2/catch_all.hpp>
 #include <nlohmann/json.hpp>
@@ -259,6 +263,52 @@ namespace mamba
 
             REQUIRE_FALSE(fs::exists(invalid_hierarchical_dir));
             REQUIRE(cache.get_extracted_dir_path(pkg_info).empty());
+        }
+    }
+
+    // Packages are extracted concurrently, and each extraction clears its entries
+    TEST_CASE("MultiPackageCache::clear_query_cache is safe to call concurrently", "[regression]")
+    {
+        constexpr std::size_t thread_count = 8;
+        constexpr std::size_t packages_per_thread = 1000;
+
+        TemporaryDirectory temp_dir;
+        MultiPackageCache cache({ temp_dir.path() }, mambatests::context().validation_params);
+
+        std::vector<specs::PackageInfo> packages;
+        for (std::size_t i = 0; i < thread_count * packages_per_thread; ++i)
+        {
+            auto& pkg = packages.emplace_back("pkg" + std::to_string(i), "1.0", "0", i);
+            pkg.filename = pkg.str() + ".conda";
+            // Lookups are cached even if the package is not found
+            REQUIRE(cache.get_tarball_path(pkg).empty());
+            REQUIRE(cache.get_extracted_dir_path(pkg).empty());
+        }
+
+        std::latch start{ thread_count };
+        std::vector<std::thread> threads;
+        for (std::size_t t = 0; t < thread_count; ++t)
+        {
+            threads.emplace_back(
+                [&, t]
+                {
+                    start.arrive_and_wait();
+                    for (std::size_t i = t; i < packages.size(); i += thread_count)
+                    {
+                        cache.clear_query_cache(packages[i]);
+                    }
+                }
+            );
+        }
+        for (auto& thread : threads)
+        {
+            thread.join();
+        }
+
+        // The cache is still usable
+        for (const auto& pkg : packages)
+        {
+            REQUIRE(cache.get_tarball_path(pkg).empty());
         }
     }
 }  // namespace mamba

@@ -704,6 +704,10 @@ namespace mamba
 
     void MultiPackageCache::clear_query_cache(const specs::PackageInfo& s)
     {
+        // Packages are extracted concurrently, and each extraction clears its entries
+        static std::mutex clear_mutex;
+        std::lock_guard lock{ clear_mutex };
+
         const std::string pkg = s.long_str();
         m_cached_tarballs.erase(pkg);
         m_cached_extracted_dirs.erase(pkg);

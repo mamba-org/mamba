@@ -85,6 +85,23 @@ jobs:
               )
           )
           PY
+      # TODO: drop this once the `dev` branch of micromamba-feedstock handles krb5-static 1.22.5,
+      # whose `libkrb5.a` needs keyutils. Its `main` branch has the same pin.
+      - name: Pin krb5-static
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+
+          path = Path("micromamba-feedstock/recipe/meta.yaml")
+          path.write_text(
+              "".join(
+                  line.replace("- krb5-static ", "- krb5-static <1.22.5 ")
+                  if "- krb5-static " in line and "<" not in line
+                  else line
+                  for line in path.read_text().splitlines(keepends=True)
+              )
+          )
+          PY
       # TODO: drop this once `howardhinnant_date-static` is in micromamba-feedstock after this
       # PR is released. The cloned feedstock still targets published tarballs, so CI injects
       # the host dependency until that lands.

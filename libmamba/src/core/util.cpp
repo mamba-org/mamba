@@ -910,9 +910,14 @@ namespace mamba
         // POSIX systems automatically remove locks when closing any file
         // descriptor related to the file
 #ifdef _WIN32
-        LOG_TRACE << "Removing lock on '" << m_lockfile_path.string() << "'";
-        _lseek(m_fd, MAMBA_LOCK_POS, SEEK_SET);
-        ret = _locking(m_fd, LK_UNLCK, 1 /*lock_file_contents_length()*/);
+        // The file descriptor is invalid if the lock file could not be opened, and the CRT
+        // aborts the process when passed an invalid one.
+        if (m_fd > -1)
+        {
+            LOG_TRACE << "Removing lock on '" << m_lockfile_path.string() << "'";
+            _lseek(m_fd, MAMBA_LOCK_POS, SEEK_SET);
+            ret = _locking(m_fd, LK_UNLCK, 1 /*lock_file_contents_length()*/);
+        }
 #endif
         remove_lockfile();
         return ret == 0;

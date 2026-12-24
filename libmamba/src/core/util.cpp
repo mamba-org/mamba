@@ -62,9 +62,11 @@ extern "C"
 #include "mamba/specs/match_spec.hpp"
 #include "mamba/util/build.hpp"
 #include "mamba/util/environment.hpp"
+#include "mamba/util/path_manip.hpp"
 #include "mamba/util/random.hpp"
 #include "mamba/util/string.hpp"
 #include "mamba/util/url.hpp"
+#include "mamba/util/url_manip.hpp"
 
 namespace mamba
 {
@@ -1664,13 +1666,50 @@ namespace mamba
         return std::nullopt;
     }
 
+    namespace
+    {
+        bool is_local_path(std::string_view word)
+        {
+            // A leading "//" may be a URL without its scheme.
+            return util::is_file_uri(word)
+                   || (util::is_explicit_path(word) && !word.starts_with("//"));
+        }
+
+        // Mask tokens word by word, so that a "t" directory in a local path is not taken
+        // for the start of a token.
+        std::string hide_tokens(std::string_view str)
+        {
+            const auto is_delimiter = [](char c)
+            { return util::contains(std::string_view(" \t\r\n\"'"), c); };
+            const auto is_not_delimiter = [&](char c) { return !is_delimiter(c); };
+
+            std::string out;
+            while (!str.empty())
+            {
+                const auto [delimiters, rest] = util::lstrip_if_parts(str, is_delimiter);
+                const auto [word, tail] = util::lstrip_if_parts(rest, is_not_delimiter);
+                out += delimiters;
+                if (is_local_path(word))
+                {
+                    out += word;
+                }
+                else
+                {
+                    out += std::regex_replace(std::string(word), token_regex(), "/t/*****");
+                }
+                str = tail;
+            }
+            return out;
+        }
+    }
+
     std::string hide_secrets(std::string_view str)
     {
         std::string copy(str);
 
         if (util::contains(str, "/t/"))
         {
-            copy = std::regex_replace(copy, token_regex(), "/t/*****");
+            copy = hide_tokens(str);
         }
 
         copy = std::regex_replace(copy, http_basicauth_regex(), "$1$2:*****@");

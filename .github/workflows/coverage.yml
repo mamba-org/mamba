@@ -122,3 +122,97 @@ jobs:
             ./coverage.xml
           fail_ci_if_error: true
           token: ${{ secrets.CODECOV_TOKEN }}
+
+  coverage_win:
+    name: Code Coverage (Windows)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout mamba repository
+        uses: actions/checkout@v7
+      - name: Create build environment
+        uses: mamba-org/setup-micromamba@v3
+        with:
+          environment-file: ./dev/environment-dev.yml
+          environment-name: build_env
+          cache-environment: true
+          init-shell: bash cmd.exe
+      - uses: hendrikmuhs/ccache-action@main
+        with:
+          variant: sccache
+          key: ${{ github.job }}-${{ github.runner.os }}
+      # Inlining and link time optimization are disabled to keep the line information accurate.
+      # Other optimizations are kept, without them the instrumented tests are almost 3x slower.
+      # `/PROFILE` is required by the instrumentation.
+      - name: Build tests with coverage
+        shell: cmd /C call {0}
+        run: |
+          cmake -B build/ -G Ninja ^
+            --preset mamba-win-shared-release ^
+            -D CMAKE_BUILD_TYPE=RelWithDebInfo ^
+            -D CMAKE_CXX_FLAGS_RELWITHDEBINFO="/Z7 /O2 /Ob0 /DNDEBUG" ^
+            -D CMAKE_C_FLAGS_RELWITHDEBINFO="/Z7 /O2 /Ob0 /DNDEBUG" ^
+            -D CMAKE_EXE_LINKER_FLAGS_RELWITHDEBINFO="/DEBUG:FULL /PROFILE /INCREMENTAL:NO" ^
+            -D CMAKE_SHARED_LINKER_FLAGS_RELWITHDEBINFO="/DEBUG:FULL /PROFILE /INCREMENTAL:NO" ^
+            -D CMAKE_MSVC_RUNTIME_LIBRARY="MultiThreadedDLL" ^
+            -D CMAKE_CXX_COMPILER_LAUNCHER=sccache ^
+            -D CMAKE_C_COMPILER_LAUNCHER=sccache ^
+            -D MAMBA_LTO=OFF ^
+            -D BUILD_LIBMAMBAPY=OFF ^
+            -D BUILD_LIBMAMBA_SPDLOG=ON ^
+            -D BUILD_LIBMAMBA_SPDLOG_TESTS=OFF ^
+            -D BUILD_LIBMAMBA_TESTS=ON ^
+            -D ENABLE_MAMBA_ROOT_PREFIX_FALLBACK=OFF
+          if %errorlevel% neq 0 exit /b %errorlevel%
+          cmake --build build/ --parallel --target test_solv_cpp test_libmamba
+          if %errorlevel% neq 0 exit /b %errorlevel%
+      - name: Show build cache statistics
+        run: sccache --show-stats
+      - name: Write coverage settings
+        run: |
+          cat > coverage_win.config <<'XML'
+          <?xml version="1.0" encoding="utf-8"?>
+          <Configuration>
+            <CodeCoverage>
+              <ModulePaths>
+                <Include>
+                  <ModulePath>.*\\build\\libmamba\\.*\.(exe|dll)$</ModulePath>
+                </Include>
+                <IncludeDirectories>
+                  <Directory Recursive="true">${{ github.workspace }}\build\libmamba</Directory>
+                </IncludeDirectories>
+              </ModulePaths>
+              <Sources>
+                <Include>
+                  <Source>.*\\mamba\\libmamba\\.*</Source>
+                </Include>
+                <Exclude>
+                  <Source>.*\\tests\\.*</Source>
+                </Exclude>
+              </Sources>
+              <EnableStaticNativeInstrumentation>True</EnableStaticNativeInstrumentation>
+              <EnableDynamicNativeInstrumentation>False</EnableDynamicNativeInstrumentation>
+            </CodeCoverage>
+          </Configuration>
+          XML
+      - name: Run C++ tests with coverage
+        continue-on-error: true
+        run: |
+          unset CONDARC  # Interferes with tests
+          vs="$('/c/Program Files (x86)/Microsoft Visual Studio/Installer/vswhere.exe' -latest -products '*' -property installationPath)"
+          export PATH="$(cygpath -u "$vs")/Common7/IDE/Extensions/Microsoft/CodeCoverage.Console:$PATH"
+          root="$(cygpath -m "$PWD")"
+          collect() {
+            Microsoft.CodeCoverage.Console collect --settings "$root/coverage_win.config" \
+              --output-format cobertura --output "$root/$1" "$2"
+          }
+          cd build/libmamba
+          collect cpp_coverage_win_solv.xml "ext\solv-cpp\tests\test_solv_cpp.exe"
+          collect cpp_coverage_win_libmamba.xml "tests\test_libmamba.exe --order decl"
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v7
+        with:
+          # The action does not split a multi-line list into files
+          files: ./cpp_coverage_win_solv.xml,./cpp_coverage_win_libmamba.xml
+          disable_search: true
+          fail_ci_if_error: true
+          token: ${{ secrets.CODECOV_TOKEN }}

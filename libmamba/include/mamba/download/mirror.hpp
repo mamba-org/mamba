@@ -43,6 +43,7 @@ namespace mamba::download
         std::string url;
         header_list headers;
         bool is_repodata_zst;
+        bool accept_unauthorized = false;
         std::string username = {};
         std::string password = {};
 

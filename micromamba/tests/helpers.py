@@ -7,6 +7,8 @@ import re
 import shutil
 import string
 import subprocess
+import time
+import warnings
 from enum import Enum
 from pathlib import Path
 
@@ -14,10 +16,33 @@ import pytest
 import yaml
 
 
+# Seconds to wait before running a command again after a DNS failure
+dns_retry_delays = (2, 5, 10)
+
+
+def run_with_dns_retry(args, **kwargs) -> subprocess.CompletedProcess:
+    """Run a command, and run it again if it fails because of a DNS failure.
+
+    The macOS runners of the CI sometimes cannot resolve hosts for a few seconds.
+    The warning makes this visible in the summary of pytest.
+    """
+    for delay in dns_retry_delays:
+        try:
+            return subprocess.run(args, capture_output=True, check=True, **kwargs)
+        except subprocess.CalledProcessError as e:
+            # The output is either bytes or text, depending on the arguments
+            if "Could not resolve host: conda.anaconda.org" not in f"{e.stdout}{e.stderr}":
+                raise
+            now = time.strftime("%H:%M:%S", time.gmtime())
+            warnings.warn(f"DNS failure at {now} UTC, retrying in {delay} s: {args}")
+            time.sleep(delay)
+    return subprocess.run(args, capture_output=True, check=True, **kwargs)
+
+
 def subprocess_run(*args: str, **kwargs) -> str:
     """Execute a command in a subprocess while properly capturing stderr in exceptions."""
     try:
-        p = subprocess.run(args, capture_output=True, check=True, **kwargs)
+        p = run_with_dns_retry(args, **kwargs)
     except subprocess.CalledProcessError as e:
         # Check if this is a JSON command and if stdout contains valid JSON
         # This handles cases where the operation succeeds but cleanup fails

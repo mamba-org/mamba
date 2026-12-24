@@ -202,7 +202,7 @@ namespace mamba
                                 }
                             }
                         }
-                        else if (key == "pip")
+                        else if (key == "pip" && !map_el.second.IsNull())
                         {
                             std::string yaml_parent_path;
                             if (tmp_yaml_file)  // yaml file is fetched remotely
@@ -265,7 +265,8 @@ namespace mamba
 
             result.dependencies = dependencies;
 
-            if (f["channels"])
+            // A key without a value, like `name:`, counts as absent
+            if (f["channels"] && !f["channels"].IsNull())
             {
                 try
                 {
@@ -283,7 +284,7 @@ namespace mamba
                 LOG_DEBUG << "No 'channels' specified in YAML spec file '" << file.string() << "'";
             }
 
-            if (f["name"])
+            if (f["name"] && !f["name"].IsNull())
             {
                 result.name = f["name"].as<std::string>();
             }
@@ -292,7 +293,7 @@ namespace mamba
                 LOG_DEBUG << "No env 'name' specified in YAML spec file '" << file.string() << "'";
             }
 
-            if (f["variables"])
+            if (f["variables"] && !f["variables"].IsNull())
             {
                 result.variables = f["variables"].as<std::map<std::string, std::string>>();
             }

@@ -20,8 +20,14 @@
 #endif
 #endif
 
+#ifdef _WIN32
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#endif
+
 #include "mamba/fs/filesystem.hpp"
 #include "mamba/util/encoding.hpp"
+#include "mamba/util/string.hpp"
 
 namespace mamba::fs
 {
@@ -37,11 +43,56 @@ namespace mamba::fs
         path = std::move(native_string);
         return path;
     }
+
+    bool is_network_path(const std::filesystem::path& path)
+    {
+        std::error_code ec;
+        const std::filesystem::path absolute_path = std::filesystem::absolute(path, ec);
+        if (ec)
+        {
+            return false;
+        }
+        std::wstring_view native = absolute_path.native();
+
+        // The Win32 namespace prefixes `\\?\` and `\\.\` are followed by either
+        // `UNC\server\share` (case insensitive) or a drive such as `C:\`.
+        static constexpr std::wstring_view file_namespace_prefix = L"\\\\?\\";
+        static constexpr std::wstring_view device_namespace_prefix = L"\\\\.\\";
+        static constexpr std::wstring_view namespace_unc = L"UNC\\";
+        static constexpr std::wstring_view unc_prefix = L"\\\\";
+        if (native.starts_with(file_namespace_prefix) || native.starts_with(device_namespace_prefix))
+        {
+            // Both prefixes have the same length.
+            native.remove_prefix(file_namespace_prefix.size());
+            if (util::to_upper(native.substr(0, namespace_unc.size())) == namespace_unc)
+            {
+                return true;
+            }
+        }
+        else if (native.starts_with(unc_prefix))
+        {
+            return true;
+        }
+
+        // A drive letter, possibly mapped to a network share. Anything else before the colon
+        // (e.g. `0:` or `?:`) is not a drive.
+        if (native.size() >= 2 && util::is_alpha(native[0]) && native[1] == L':')
+        {
+            const std::wstring drive_root = std::wstring(native.substr(0, 2)) + L"\\";
+            return ::GetDriveTypeW(drive_root.c_str()) == DRIVE_REMOTE;
+        }
+        return false;
+    }
 #else
     // noop on non-Windows platforms
     std::filesystem::path normalized_separators(std::filesystem::path path)
     {
         return path;
+    }
+
+    bool is_network_path(const std::filesystem::path&)
+    {
+        return false;
     }
 #endif
 

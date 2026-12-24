@@ -485,6 +485,76 @@ namespace mamba
 #endif
         }
 
+        TEST_CASE("is_network_path")
+        {
+            if (util::on_win)
+            {
+                REQUIRE(fs::is_network_path(LR"(\\server\share\dir)"));
+                REQUIRE(fs::is_network_path(L"//server/share/dir"));
+                REQUIRE(fs::is_network_path(LR"(\\?\UNC\server\share\dir)"));
+                REQUIRE(fs::is_network_path(LR"(\\?\unc\server\share\dir)"));
+                REQUIRE(fs::is_network_path(LR"(\\.\UNC\server\share\dir)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(C:\)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\?\C:\dir)"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\.\C:\dir)"));
+
+                // Malformed paths with a colon in second position, but no drive letter before it.
+                REQUIRE_FALSE(fs::is_network_path(L"0:something"));
+                REQUIRE_FALSE(fs::is_network_path(L"?:something/something"));
+                REQUIRE_FALSE(fs::is_network_path(LR"(\\?\0:\dir)"));
+                // A rooted path without a drive is on the drive of the current directory.
+                REQUIRE(
+                    fs::is_network_path(L"/:something")
+                    == fs::is_network_path(std::filesystem::current_path())
+                );
+            }
+            else
+            {
+                REQUIRE_FALSE(fs::is_network_path("/tmp"));
+                REQUIRE_FALSE(fs::is_network_path("//server/share/dir"));
+            }
+        }
+
+        TEST_CASE("weakly_canonical_keep_network")
+        {
+            // The temporary directory is usually local, but nothing guarantees that.
+            const fs::u8path tmp = fs::temp_directory_path() / "envs" / ".." / "envs" / "myenv";
+            if (fs::is_network_path(tmp.std_path()))
+            {
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(tmp).std_path()
+                    == std::filesystem::absolute(tmp.std_path()).lexically_normal()
+                );
+            }
+            else
+            {
+                // Other paths are resolved as by `weakly_canonical`.
+                REQUIRE(fs::weakly_canonical_keep_network(tmp) == fs::weakly_canonical(tmp));
+            }
+
+            if (util::on_win)
+            {
+                // Network locations are made absolute and normalized, not resolved.
+                const std::filesystem::path expected = LR"(\\server\share\envs\myenv)";
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(LR"(\\server\share\envs\..\envs\myenv)").std_path()
+                    == expected
+                );
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(L"//server/share/envs/myenv/").std_path()
+                    == expected
+                );
+
+                // The error code is cleared on success.
+                std::error_code ec = std::make_error_code(std::errc::io_error);
+                REQUIRE(
+                    fs::weakly_canonical_keep_network(LR"(\\server\share\envs\myenv\.)", ec).std_path()
+                    == expected
+                );
+                REQUIRE_FALSE(ec);
+            }
+        }
+
         TEST_CASE("path_has_prefix")
         {
             REQUIRE(fs::path_has_prefix("info/about.json", "info"));

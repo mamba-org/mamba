@@ -10,13 +10,14 @@ on:
       - labeled
       - unlabeled
 
+permissions:
+  issues: read
+  pull-requests: read
+
 jobs:
   label_check:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
       - name: Wait for bot to set label
         run: sleep 10
 

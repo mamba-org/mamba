@@ -5,16 +5,21 @@
 // The full license is in the file LICENSE, distributed with this software.
 
 #include <iostream>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 #include "mamba/api/channel_loader.hpp"
 #include "mamba/api/configuration.hpp"
 #include "mamba/api/repoquery.hpp"
 #include "mamba/core/channel_context.hpp"
+#include "mamba/core/logging.hpp"
 #include "mamba/core/package_cache.hpp"
 #include "mamba/core/package_database_loader.hpp"
 #include "mamba/core/prefix_data.hpp"
 #include "mamba/solver/libsolv/database.hpp"
 #include "mamba/solver/libsolv/repo_info.hpp"
+#include "mamba/specs/match_spec.hpp"
 #include "mamba/util/string.hpp"
 
 #include "utils.hpp"
@@ -23,6 +28,52 @@ namespace mamba
 {
     namespace
     {
+        void warn_redundant_search_specs(const std::vector<std::string>& queries)
+        {
+            if (queries.size() < 2)
+            {
+                return;
+            }
+
+            struct SearchSpecs
+            {
+                std::unordered_set<specs::MatchSpec> seen;
+                bool has_name_only_spec = false;
+                bool warned = false;
+            };
+
+            std::unordered_map<std::string, SearchSpecs> specs_by_name;
+            for (const auto& query : queries)
+            {
+                auto spec = specs::MatchSpec::parse(query);
+                if (!spec)
+                {
+                    // Query::find reports parse errors.
+                    continue;
+                }
+
+                const auto entry = specs_by_name.try_emplace(spec->name().to_string()).first;
+                auto& previous = entry->second;
+                if (previous.warned)
+                {
+                    continue;
+                }
+
+                const bool name_only = spec->is_only_package_name();
+                const bool overlaps_name_only = previous.has_name_only_spec
+                                                || (name_only && !previous.seen.empty());
+                const bool duplicate = !previous.seen.insert(std::move(*spec)).second;
+                if (overlaps_name_only || duplicate)
+                {
+                    LOG_WARNING << "Redundant search specs for '" << entry->first
+                                << "'. Search evaluates each spec independently. "
+                                   "Use a single spec to combine constraints.";
+                    previous.warned = true;
+                }
+                previous.has_name_only_spec = previous.has_name_only_spec || name_only;
+            }
+        }
+
         auto repoquery_root_packages(QueryType type, const std::vector<std::string>& queries)
             -> std::vector<std::string>
         {
@@ -216,6 +267,10 @@ namespace mamba
     {
         auto& ctx = config.context();
         auto db = repoquery_init(ctx, config, type, format, use_local, queries);
+        if (type == QueryType::Search)
+        {
+            warn_redundant_search_specs(queries);
+        }
         return make_repoquery(
             db,
             type,

@@ -705,6 +705,7 @@ namespace mamba
     void MultiPackageCache::clear_query_cache(const specs::PackageInfo& s)
     {
         // Packages are extracted concurrently, and each extraction clears its entries
+        // FIXME: member data are only protected via this function
         static std::mutex clear_mutex;
         std::lock_guard lock{ clear_mutex };
 

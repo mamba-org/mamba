@@ -123,6 +123,12 @@ namespace mamba
         fs::u8path m_path;
     };
 
+    /**
+     * Find packages in a list of package caches, and remember the results of the queries.
+     *
+     * This class is not thread-safe: none of its member functions may be called concurrently,
+     * except `clear_query_cache()` with itself.
+     */
     class MultiPackageCache
     {
     public:
@@ -138,6 +144,12 @@ namespace mamba
         PackageCacheData& first_writable_cache(bool create = false);
         std::vector<PackageCacheData*> writable_caches();
 
+        /**
+         * Forget the results of the queries for the given package.
+         *
+         * Concurrent calls to this function are serialized, so it can be called from several
+         * threads, but not concurrently with any other member function.
+         */
         void clear_query_cache(const specs::PackageInfo& s);
         void remove_extracted_package(const specs::PackageInfo& s);
 

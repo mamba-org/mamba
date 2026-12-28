@@ -80,6 +80,30 @@ namespace mamba
             // Already masked tokens are left as is
             res = Console::instance().hide_secrets("http://myweb.com/t/*****/test.repo");
             REQUIRE(res == "http://myweb.com/t/*****/test.repo");
+
+            // Local paths are not tokens, even with a "t" directory in them
+            for (const auto* path : {
+                     "/mnt/projects/t/demo/envs",
+                     "~/t/demo",
+                     "./t/demo",
+                     "../t/demo",
+                     "C:/projects/t/demo",
+                     "file:///mnt/projects/t/demo",
+                 })
+            {
+                CAPTURE(path);
+                REQUIRE(Console::instance().hide_secrets(path) == path);
+            }
+
+            res = Console::instance().hide_secrets(
+                "{\"prefix\": \"/mnt/t/demo\", \"url\": \"http://myweb.com/t/my-12345-token/test.repo\"}\n"
+                "env location : /mnt/t/demo"
+            );
+            REQUIRE(
+                res
+                == "{\"prefix\": \"/mnt/t/demo\", \"url\": \"http://myweb.com/t/*****/test.repo\"}\n"
+                   "env location : /mnt/t/demo"
+            );
         }
 
         TEST_CASE("token_regex")

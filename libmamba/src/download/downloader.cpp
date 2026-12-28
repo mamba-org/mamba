@@ -432,10 +432,14 @@ namespace mamba::download
                 case CURLINFO_HEADER_OUT:
                 case CURLINFO_HEADER_IN:
                 {
+                    // Request lines carry the URL path alone, which `hide_secrets` would
+                    // take for a local path: mask its token first.
                     auto message = fmt::format(
                         "{} {}",
                         symbol_for(type),
-                        Console::hide_secrets(std::string_view(data, size))
+                        Console::hide_secrets(
+                            std::regex_replace(std::string(data, size), token_regex(), "/t/*****")
+                        )
                     );
                     logging::log(
                         { .message = std::move(message),

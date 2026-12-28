@@ -7,12 +7,33 @@
 #ifndef MAMBA_DL_MIRROR_IMPL_HPP
 #define MAMBA_DL_MIRROR_IMPL_HPP
 
+#include <optional>
+#include <string_view>
 #include <unordered_map>
 
 #include "mamba/download/mirror.hpp"
 
 namespace mamba::download
 {
+    struct AuthChallenge
+    {
+        enum class Scheme
+        {
+            None,
+            Bearer,
+            Basic
+        };
+
+        Scheme scheme = Scheme::None;
+        std::string realm = {};
+        std::string service = {};
+    };
+
+    namespace utils
+    {
+        expected_t<AuthChallenge> parse_www_authenticate(std::string_view header);
+    }
+
     // TODO: This class will be renamed FileMirror when
     // other mirrors have been plugged. It is used
     // for everything to ensure a smooth transition
@@ -85,6 +106,8 @@ namespace mamba::download
             const std::string& spec_sha256
         ) const override;
 
+        MirrorRequest build_challenge_request(const Request& initial_request) const;
+
         MirrorRequest
         build_authentication_request(const Request& initial_request, const std::string& split_path) const;
 
@@ -97,6 +120,7 @@ namespace mamba::download
         MirrorRequest
         build_blob_request(const Request& initial_request, const std::string& split_path) const;
 
+        void apply_authentication(MirrorRequest& req, const ArtifactData* data) const;
         bool need_authentication() const;
         std::string get_repo(const std::string& repo) const;
         std::string get_authentication_url(const std::string& repo) const;
@@ -110,6 +134,7 @@ namespace mamba::download
         std::string m_scope;
         std::string m_username;
         std::string m_password;
+        mutable util::synchronized_value<std::optional<AuthChallenge>> m_auth_challenge;
         mutable std::unordered_map<std::string, std::unique_ptr<ArtifactData>> m_path_map;
     };
 }

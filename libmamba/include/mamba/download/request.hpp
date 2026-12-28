@@ -48,6 +48,7 @@ namespace mamba::download
         std::string cache_control = "";
         std::string etag = "";
         std::string last_modified = "";
+        std::string www_authenticate = "";
         std::size_t attempt_number = std::size_t(1);
     };
 

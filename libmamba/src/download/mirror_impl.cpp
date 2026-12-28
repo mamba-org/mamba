@@ -137,6 +137,110 @@ namespace mamba::download
                 return nl::json::object();
             }
         }
+
+        expected_t<AuthChallenge> parse_www_authenticate(std::string_view header)
+        {
+            const std::string_view trimmed = util::strip(header);
+            if (trimmed.empty())
+            {
+                return make_unexpected(
+                    "Empty WWW-Authenticate header",
+                    mamba_error_code::download_content
+                );
+            }
+
+            const auto sep = trimmed.find_first_of(" \t");
+            const std::string scheme = util::to_lower(trimmed.substr(0, sep));
+            if (scheme == "basic")
+            {
+                return AuthChallenge{ AuthChallenge::Scheme::Basic, {}, {} };
+            }
+            if (scheme != "bearer")
+            {
+                return make_unexpected(
+                    fmt::format("Unsupported WWW-Authenticate scheme: {}", scheme),
+                    mamba_error_code::download_content
+                );
+            }
+
+            AuthChallenge challenge{ AuthChallenge::Scheme::Bearer, {}, {} };
+            if (sep == std::string_view::npos)
+            {
+                return make_unexpected(
+                    "Missing realm in WWW-Authenticate Bearer challenge",
+                    mamba_error_code::download_content
+                );
+            }
+
+            std::string_view rest = util::lstrip(trimmed.substr(sep + 1));
+            while (!rest.empty())
+            {
+                rest = util::lstrip(rest, " \t,");
+                if (rest.empty())
+                {
+                    break;
+                }
+
+                const auto eq = rest.find('=');
+                if (eq == std::string_view::npos)
+                {
+                    break;
+                }
+
+                const std::string key = util::to_lower(util::strip(rest.substr(0, eq)));
+                rest = util::lstrip(rest.substr(eq + 1));
+
+                std::string value;
+                if (!rest.empty() && rest.front() == '"')
+                {
+                    rest.remove_prefix(1);
+                    while (!rest.empty())
+                    {
+                        if (rest.front() == '\\' && rest.size() >= 2)
+                        {
+                            value.push_back(rest[1]);
+                            rest.remove_prefix(2);
+                        }
+                        else if (rest.front() == '"')
+                        {
+                            rest.remove_prefix(1);
+                            break;
+                        }
+                        else
+                        {
+                            value.push_back(rest.front());
+                            rest.remove_prefix(1);
+                        }
+                    }
+                }
+                else
+                {
+                    const auto comma = rest.find(',');
+                    value = std::string(util::strip(rest.substr(0, comma)));
+                    rest = (comma == std::string_view::npos) ? std::string_view{}
+                                                             : rest.substr(comma + 1);
+                }
+
+                if (key == "realm")
+                {
+                    challenge.realm = std::move(value);
+                }
+                else if (key == "service")
+                {
+                    challenge.service = std::move(value);
+                }
+            }
+
+            if (challenge.realm.empty())
+            {
+                return make_unexpected(
+                    "Missing realm in WWW-Authenticate Bearer challenge",
+                    mamba_error_code::download_content
+                );
+            }
+
+            return challenge;
+        }
     }
 
     OCIMirror::OCIMirror(
@@ -186,6 +290,12 @@ namespace mamba::download
 
         request_generator_list req_gen;
 
+        if (!m_auth_challenge.synchronize()->has_value())
+        {
+            req_gen.push_back([this](const Request& dl_request, const Content*)
+                              { return build_challenge_request(dl_request); });
+        }
+
         if (data->token.empty())
         {
             req_gen.push_back([this, split_path](const Request& dl_request, const Content*)
@@ -218,12 +328,57 @@ namespace mamba::download
         return req_gen;
     }
 
+    MirrorRequest OCIMirror::build_challenge_request(const Request& initial_request) const
+    {
+        if (m_auth_challenge.synchronize()->has_value())
+        {
+            return MirrorRequest(initial_request.name, "");
+        }
+
+        MirrorRequest req(initial_request.name, fmt::format("{}/v2/", m_url));
+        req.accept_unauthorized = true;
+
+        req.on_success = [this](const Success& success) -> expected_t<void>
+        {
+            if (success.transfer.http_status / 100 == 2)
+            {
+                *m_auth_challenge.synchronize() = AuthChallenge{ AuthChallenge::Scheme::None, {}, {} };
+                return expected_t<void>();
+            }
+            if (success.transfer.http_status == 401)
+            {
+                auto parsed = utils::parse_www_authenticate(success.www_authenticate);
+                if (!parsed.has_value())
+                {
+                    return forward_error(parsed);
+                }
+                *m_auth_challenge.synchronize() = std::move(parsed.value());
+                return expected_t<void>();
+            }
+            return make_unexpected(
+                fmt::format(
+                    "Unexpected HTTP status {} from OCI registry /v2/ probe",
+                    success.transfer.http_status
+                ),
+                mamba_error_code::download_content
+            );
+        };
+        return req;
+    }
+
     MirrorRequest OCIMirror::build_authentication_request(
         const Request& initial_request,
         const std::string& split_path
     ) const
     {
         ArtifactData* data = get_artifact_data(split_path);
+        const auto challenge = *m_auth_challenge.synchronize();
+        if (!data->token.empty()
+            || (challenge.has_value() && challenge->scheme != AuthChallenge::Scheme::Bearer))
+        {
+            return MirrorRequest(initial_request.name, "");
+        }
+
         std::string auth_url = get_authentication_url(split_path);
         MirrorRequest req(initial_request.name, auth_url);
 
@@ -234,20 +389,41 @@ namespace mamba::download
         {
             const Buffer& buf = std::get<Buffer>(success.content);
             auto j = utils::parse_json_nothrow(buf.value);
-            if (j.contains("token"))
+            if (j.contains("token") && j["token"].is_string())
             {
                 data->token = j["token"].get<std::string>();
                 return expected_t<void>();
             }
-            else
+            if (j.contains("access_token") && j["access_token"].is_string())
             {
-                return make_unexpected(
-                    "Could not retrieve authentication token",
-                    mamba_error_code::download_content
-                );
+                data->token = j["access_token"].get<std::string>();
+                return expected_t<void>();
             }
+            return make_unexpected(
+                "Could not retrieve authentication token",
+                mamba_error_code::download_content
+            );
         };
         return req;
+    }
+
+    void OCIMirror::apply_authentication(MirrorRequest& req, const ArtifactData* data) const
+    {
+        const auto challenge = *m_auth_challenge.synchronize();
+        if (challenge.has_value())
+        {
+            if (challenge->scheme == AuthChallenge::Scheme::None)
+            {
+                return;
+            }
+            if (challenge->scheme == AuthChallenge::Scheme::Basic)
+            {
+                req.username = m_username;
+                req.password = m_password;
+                return;
+            }
+        }
+        req.headers.push_back(get_authentication_header(data->token));
     }
 
     MirrorRequest OCIMirror::build_manifest_request(
@@ -258,10 +434,10 @@ namespace mamba::download
     {
         ArtifactData* data = get_artifact_data(split_path);
         std::string manifest_url = get_manifest_url(split_path, split_tag);
-        std::vector<std::string> headers = { get_authentication_header(data->token),
-                                             "Accept: application/vnd.oci.image.manifest.v1+json" };
+        std::vector<std::string> headers = { "Accept: application/vnd.oci.image.manifest.v1+json" };
 
         MirrorRequest req(initial_request.name, manifest_url, std::move(headers));
+        apply_authentication(req, data);
 
         req.on_success = [data](const Success& success) -> expected_t<void>
         {
@@ -302,9 +478,10 @@ namespace mamba::download
     {
         const ArtifactData* data = get_artifact_data(split_path);
         std::string url = get_blob_url(split_path, data->sha256sum);
-        std::vector<std::string> headers = { get_authentication_header(data->token) };
 
-        return MirrorRequest(initial_request, url, std::move(headers), data->is_repodata_zst);
+        MirrorRequest req(initial_request, url, {}, data->is_repodata_zst);
+        apply_authentication(req, data);
+        return req;
     }
 
     // This is not used but could be if we use creds
@@ -340,6 +517,24 @@ namespace mamba::download
 
     std::string OCIMirror::get_authentication_url(const std::string& repo) const
     {
+        const auto challenge = *m_auth_challenge.synchronize();
+        if (challenge.has_value() && challenge->scheme == AuthChallenge::Scheme::Bearer
+            && !challenge->realm.empty())
+        {
+            const char sep = (challenge->realm.find('?') == std::string::npos) ? '?' : '&';
+            if (!challenge->service.empty())
+            {
+                return fmt::format(
+                    "{}{}service={}&scope=repository:{}:{}",
+                    challenge->realm,
+                    sep,
+                    challenge->service,
+                    get_repo(repo),
+                    m_scope
+                );
+            }
+            return fmt::format("{}{}scope=repository:{}:{}", challenge->realm, sep, get_repo(repo), m_scope);
+        }
         return fmt::format("{}/token?scope=repository:{}:{}", m_url, get_repo(repo), m_scope);
     }
 
@@ -396,11 +591,17 @@ namespace mamba::download
         else if (url.starts_with("oci://"))
         {
             const auto parsed_url = util::URL::parse(url).value();
+            std::string host = parsed_url.host();
+            if (const auto port = parsed_url.port(); !port.empty())
+            {
+                host += ":" + port;
+            }
             return std::make_unique<OCIMirror>(
-                util::concat("https://", parsed_url.host()),  // we use "https" as scheme instead
-                                                              // of "oci"
+                util::concat("https://", host),  // we use "https" as scheme instead of "oci"
                 std::string(util::lstrip(parsed_url.path(), "/")),
-                "pull"
+                "pull",
+                parsed_url.user(),
+                parsed_url.password()
             );
         }
         return nullptr;

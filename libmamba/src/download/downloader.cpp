@@ -263,6 +263,7 @@ namespace mamba::download
         std::string m_cache_control;
         std::string m_etag;
         std::string m_last_modified;
+        std::string m_www_authenticate;
     };
 
     DownloadAttempt::DownloadAttempt(
@@ -360,7 +361,9 @@ namespace mamba::download
         else
         {
             TransferData data = get_transfer_data();
-            if (!is_http_status_ok(data.http_status))
+            const bool status_ok = is_http_status_ok(data.http_status)
+                                   || (p_request->accept_unauthorized && data.http_status == 401);
+            if (!status_ok)
             {
                 Error error = build_download_error(std::move(data));
                 clean_attempt(downloader, true);
@@ -396,6 +399,7 @@ namespace mamba::download
         m_cache_control.clear();
         m_etag.clear();
         m_last_modified.clear();
+        m_www_authenticate.clear();
     }
 
     void DownloadAttempt::Impl::invoke_progress_callback(const Event& event) const
@@ -489,6 +493,34 @@ namespace mamba::download
             p_handle->set_opt(CURLOPT_PASSWORD, p_request->password);
         }
 
+        if (!p_request->accept_unauthorized && p_request->username.empty()
+            && p_request->password.empty())
+        {
+            if (const auto url_res = util::URL::parse(p_request->url);
+                url_res.has_value() && !url_res->has_user() && !url_res->has_password())
+            {
+                auto host = url_res->host();
+                if (const auto port = url_res->port(); !port.empty())
+                {
+                    host += ":" + port;
+                }
+                if (auto it = auth_info.find_weaken(host); it != auth_info.end())
+                {
+                    if (const auto* basic = std::get_if<specs::BasicHTTPAuthentication>(&it->second))
+                    {
+                        if (!basic->user.empty())
+                        {
+                            p_handle->set_opt(CURLOPT_USERNAME, basic->user);
+                        }
+                        if (!basic->password.empty())
+                        {
+                            p_handle->set_opt(CURLOPT_PASSWORD, basic->password);
+                        }
+                    }
+                }
+            }
+        }
+
         p_handle->set_opt(CURLOPT_NOBODY, p_request->check_only);
 
         p_handle->set_opt(CURLOPT_HEADERFUNCTION, &DownloadAttempt::Impl::curl_header_callback);
@@ -536,15 +568,29 @@ namespace mamba::download
             host += ":" + port;
         }
 
+        const bool has_auth_header = std::any_of(
+            p_request->headers.begin(),
+            p_request->headers.end(),
+            [](const std::string& h)
+            {
+                const auto colon = h.find(':');
+                return colon != std::string::npos
+                       && util::to_lower(std::string_view(h).substr(0, colon)) == "authorization";
+            }
+        );
+
         // TODO How should this be handled if not empty?
         // (think about precedence with request token auth header added below)
-        if (auto it = auth_info.find_weaken(host); it != auth_info.end())
+        if (!p_request->accept_unauthorized && !has_auth_header)
         {
-            if (const auto& auth = it->second; std::holds_alternative<specs::BearerToken>(auth))
+            if (auto it = auth_info.find_weaken(host); it != auth_info.end())
             {
-                p_handle->add_header(
-                    fmt::format("Authorization: Bearer {}", std::get<specs::BearerToken>(auth).token)
-                );
+                if (const auto& auth = it->second; std::holds_alternative<specs::BearerToken>(auth))
+                {
+                    p_handle->add_header(
+                        fmt::format("Authorization: Bearer {}", std::get<specs::BearerToken>(auth).token)
+                    );
+                }
             }
         }
 
@@ -608,6 +654,11 @@ namespace mamba::download
 
         const size_t buffer_size = size * nbitems;
         const std::string_view header(buffer, buffer_size);
+        if (header.starts_with("HTTP/"))
+        {
+            s->m_www_authenticate.clear();
+            return buffer_size;
+        }
         auto colon_idx = header.find(':');
         if (colon_idx != std::string_view::npos)
         {
@@ -632,6 +683,10 @@ namespace mamba::download
             else if (lkey == "last-modified")
             {
                 s->m_last_modified = value;
+            }
+            else if (lkey == "www-authenticate")
+            {
+                s->m_www_authenticate = value;
             }
         }
 
@@ -755,7 +810,8 @@ namespace mamba::download
                  /*.transfer = */ std::move(data),
                  /*.cache_control = */ m_cache_control,
                  /*.etag = */ m_etag,
-                 /*.last_modified = */ m_last_modified };
+                 /*.last_modified = */ m_last_modified,
+                 /*.www_authenticate = */ m_www_authenticate };
     }
 
     /********************************
@@ -817,8 +873,15 @@ namespace mamba::download
     {
         if (m_state != State::LAST_REQUEST_FAILED)
         {
-            m_request = m_request_generators[m_step](initial_request, p_last_content);
-            ++m_step;
+            while (m_step < m_request_generators.size())
+            {
+                m_request = m_request_generators[m_step](initial_request, p_last_content);
+                ++m_step;
+                if (!m_request->url.empty())
+                {
+                    break;
+                }
+            }
         }
         else
         {

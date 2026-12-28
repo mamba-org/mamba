@@ -384,15 +384,20 @@ namespace mamba
             }
 
 
-            if (!fs::is_symlink(p))
+            // Only regular files have content to write, unlike symlinks and empty directories.
+            if (fs::is_regular_file(status))
             {
                 std::array<char, 8192> buffer;
                 std::ifstream fin(p, std::ios::in | std::ios::binary);
-                while (!fin.eof() && !is_sig_interrupted())
+                while (fin && !is_sig_interrupted())
                 {
                     fin.read(buffer.data(), buffer.size());
                     std::streamsize len = fin.gcount();
                     archive_write_data(a, buffer.data(), static_cast<std::size_t>(len));
+                }
+                if (!fin.eof() && !is_sig_interrupted())
+                {
+                    throw std::runtime_error(util::concat("Could not read file: ", p));
                 }
             }
 

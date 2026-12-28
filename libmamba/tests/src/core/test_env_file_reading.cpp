@@ -97,6 +97,23 @@ namespace mamba
             REQUIRE(o.cwd == fs::absolute(mambatests::test_data_dir / "env_file"));
         }
 
+        TEST_CASE("keys_without_a_value")
+        {
+            const auto& context = mambatests::context();
+            using V = std::vector<std::string>;
+            auto res = detail::read_yaml_file(
+                context,
+                mambatests::test_data_dir / "env_file/env_empty_keys.yaml",
+                context.platform,
+                false
+            );
+            REQUIRE(res.name == "");
+            REQUIRE(res.channels == V());
+            REQUIRE(res.dependencies == V({ "test1" }));
+            REQUIRE(res.variables.empty());
+            REQUIRE(res.others_pkg_mgrs_specs.empty());
+        }
+
         TEST_CASE("remote_yaml_file")
         {
             SECTION("classic_env_yaml_file")

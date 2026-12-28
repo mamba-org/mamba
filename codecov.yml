@@ -1,3 +1,11 @@
+codecov:
+  notify:
+    # Wait for both the Linux and the Windows reports
+    after_n_builds: 2
+
+comment:
+  after_n_builds: 2
+
 github_checks:
   annotations: false
 

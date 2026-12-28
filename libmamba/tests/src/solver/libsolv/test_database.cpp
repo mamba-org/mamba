@@ -717,6 +717,43 @@ namespace
         }
     }
 
+    TEST_CASE("Repodata parse failures do not add an empty repo", "[mamba::solver::libsolv]")
+    {
+        auto tmp_dir = TemporaryDirectory();
+        const auto repodata = tmp_dir.path() / "repodata.json";
+        auto db = libsolv::Database({}, { libsolv::MatchSpecParser::Mamba });
+        const auto load_repodata = [&]()
+        {
+            return db.add_repo_from_repodata_json(
+                repodata,
+                "https://channel.example.org/linux-64",
+                "channel",
+                libsolv::PipAsPythonDependency::No,
+                libsolv::PackageTypes::CondaOrElseTarBz2,
+                libsolv::RepodataParser::Mamba
+            );
+        };
+
+        const auto invalid_repodata = GENERATE("", "{\"packages\":\"unterminated");
+        {
+            std::ofstream output(repodata.std_path());
+            output << invalid_repodata;
+        }
+        const auto result = load_repodata();
+        REQUIRE_FALSE(result.has_value());
+        CHECK(result.error().error_code() == mamba_error_code::repodata_not_loaded);
+        CHECK(db.repo_count() == 0);
+
+        {
+            std::ofstream output(repodata.std_path());
+            output << R"({"packages":{},"packages.conda":{}})";
+        }
+        const auto empty_repo = load_repodata();
+        REQUIRE(empty_repo.has_value());
+        CHECK(empty_repo->package_count() == 0);
+        CHECK(db.repo_count() == 1);
+    }
+
     TEST_CASE("Database preserves per-package repodata URLs", "[mamba::solver::libsolv]")
     {
         auto tmp_dir = TemporaryDirectory();

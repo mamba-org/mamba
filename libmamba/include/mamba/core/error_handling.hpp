@@ -33,7 +33,8 @@ namespace mamba
         user_interrupted,
         incorrect_usage,
         invalid_spec,
-        download_content
+        download_content,
+        repodata_memory_allocation_failed
     };
 
     class mamba_error : public std::runtime_error

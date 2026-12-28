@@ -90,6 +90,13 @@ jobs:
           unset CONDARC  # Interferes with tests
           ./build/libmamba/ext/solv-cpp/tests/test_solv_cpp
           ./build/libmamba/tests/test_libmamba
+      - name: Run libmambapy tests with coverage
+        continue-on-error: true
+        run: |
+          unset CONDARC  # Interferes with tests
+          # Use the instrumented bindings from the build tree so lcov sees what they run.
+          export PYTHONPATH="${PWD}/build/libmambapy"
+          python -m pytest libmambapy/tests/
       - name: Install lcov
         run: |
           sudo apt-get update
@@ -100,16 +107,10 @@ jobs:
           lcov --remove cpp_coverage.info '/usr/*' '*/tests/*' '*/build/*' 'libmamba/tests/*' --output-file cpp_coverage.info --ignore-errors unused --rc check_data_consistency=0
           lcov --summary cpp_coverage.info --ignore-errors mismatch --rc geninfo_unexecuted_blocks=1 --rc check_data_consistency=0
 
-      # TODO: Those steps need adaptations so that the coverage reports from the C++ and the python test suites are consolidated.
-      # - name: Install libmambapy
-      #   run: |
-      #     cmake --install build/ --prefix "${CONDA_PREFIX}"
-      #     python -m pip install --no-deps --no-build-isolation ./libmambapy
+      # TODO: This step needs adaptations so that the coverage reports from the C++ and the python test suites are consolidated.
       # - name: Run Python tests with coverage
       #   continue-on-error: true
       #   run: |
-      #     # Run libmambapy tests with coverage
-      #     python -m pytest libmambapy/tests/ --cov=libmambapy --cov-report=xml --cov-report=term-missing
       #     # Run micromamba tests with coverage
       #     export TEST_MAMBA_EXE=$(pwd)/build/micromamba/mamba
       #     python -m pytest micromamba/tests/ --cov=micromamba --cov-report=xml --cov-report=term-missing

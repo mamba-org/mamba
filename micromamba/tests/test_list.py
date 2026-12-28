@@ -11,14 +11,11 @@ from . import helpers
 @pytest.mark.parametrize("reverse_flag", ["", "--reverse"])
 @pytest.mark.parametrize("quiet_flag", ["", "-q", "--quiet"])
 @pytest.mark.parametrize("env_selector", ["", "name", "prefix"])
-@pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)
-def test_list(
-    tmp_home, tmp_root_prefix, tmp_env_name, tmp_xtensor_env, env_selector, quiet_flag, reverse_flag
-):
+def test_list(module_xtensor_env, env_selector, quiet_flag, reverse_flag):
     if env_selector == "prefix":
-        res = helpers.umamba_list("-p", tmp_xtensor_env, "--json", quiet_flag, reverse_flag)
+        res = helpers.umamba_list("-p", module_xtensor_env, "--json", quiet_flag, reverse_flag)
     elif env_selector == "name":
-        res = helpers.umamba_list("-n", tmp_env_name, "--json", quiet_flag, reverse_flag)
+        res = helpers.umamba_list("-n", module_xtensor_env.name, "--json", quiet_flag, reverse_flag)
     else:
         res = helpers.umamba_list("--json", quiet_flag, reverse_flag)
 
@@ -44,14 +41,11 @@ def test_list(
 @pytest.mark.parametrize("reverse_flag", ["", "--reverse"])
 @pytest.mark.parametrize("quiet_flag", ["", "-q", "--quiet"])
 @pytest.mark.parametrize("env_selector", ["", "name", "prefix"])
-@pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)
-def test_list_no_json(
-    tmp_home, tmp_root_prefix, tmp_env_name, tmp_xtensor_env, env_selector, quiet_flag, reverse_flag
-):
+def test_list_no_json(module_xtensor_env, env_selector, quiet_flag, reverse_flag):
     if env_selector == "prefix":
-        res = helpers.umamba_list("-p", tmp_xtensor_env, quiet_flag, reverse_flag)
+        res = helpers.umamba_list("-p", module_xtensor_env, quiet_flag, reverse_flag)
     elif env_selector == "name":
-        res = helpers.umamba_list("-n", tmp_env_name, quiet_flag, reverse_flag)
+        res = helpers.umamba_list("-n", module_xtensor_env.name, quiet_flag, reverse_flag)
     else:
         res = helpers.umamba_list(quiet_flag, reverse_flag)
 
@@ -242,10 +236,9 @@ def test_list_with_uv(tmp_home, tmp_root_prefix, tmp_path):
 
 
 @pytest.mark.parametrize("env_selector", ["name", "prefix"])
-@pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)
-def test_not_existing(tmp_home, tmp_root_prefix, tmp_xtensor_env, env_selector):
+def test_not_existing(module_root_prefix, module_xtensor_env, env_selector):
     if env_selector == "prefix":
-        cmd = ("-p", tmp_root_prefix / "envs" / "does-not-exist", "--json")
+        cmd = ("-p", module_root_prefix / "envs" / "does-not-exist", "--json")
     elif env_selector == "name":
         cmd = ("-n", "does-not-exist", "--json")
 
@@ -259,8 +252,7 @@ def test_not_environment(tmp_home, tmp_root_prefix):
 
 
 @pytest.mark.parametrize("quiet_flag", ["", "-q", "--quiet"])
-@pytest.mark.parametrize("shared_pkgs_dirs", [True], indirect=True)
-def test_regex(tmp_home, tmp_root_prefix, tmp_xtensor_env, quiet_flag):
+def test_regex(module_xtensor_env, quiet_flag):
     full_res = helpers.umamba_list("--json")
     names = sorted([i["name"] for i in full_res])
 

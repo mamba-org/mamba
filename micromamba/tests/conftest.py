@@ -3,7 +3,7 @@ import os
 import pathlib
 import platform
 from typing import Any, Optional
-from collections.abc import Generator, Mapping
+from collections.abc import Callable, Generator, Mapping
 
 import pytest
 
@@ -232,27 +232,47 @@ def module_root_prefix(
                 raise e
 
 
+@pytest.fixture(scope="module")
+def module_env_prefixes() -> dict[tuple[str, ...], pathlib.Path]:
+    """The environments created by ``module_env`` in a module, by the specs installed in them."""
+    return {}
+
+
 @pytest.fixture
-def module_xtensor_env(
+def module_env(
     tmp_home: pathlib.Path,
     tmp_clean_env: None,
     tmp_pkgs_dirs: pathlib.Path,
     module_root_prefix: pathlib.Path,
-) -> pathlib.Path:
-    """An activated environment with Xtensor installed, shared by the tests of a module.
+    module_env_prefixes: dict[tuple[str, ...], pathlib.Path],
+) -> Callable[..., pathlib.Path]:
+    """A function that activates an environment shared by the tests of a module.
 
-    The first test that uses this fixture creates the environment, the next ones reuse it.
+    The arguments of the function are the specs to install. The first test that asks for them
+    creates the environment, the next ones reuse it.
     Only use it in tests that do not modify the environment.
     """
     os.environ["MAMBA_ROOT_PREFIX"] = str(module_root_prefix)
     os.environ["CONDA_PKGS_DIRS"] = str(tmp_pkgs_dirs)
 
-    env_name = "xtensor-env"
-    prefix = module_root_prefix / "envs" / env_name
-    if not any(prefix.glob("conda-meta/xtensor-*.json")):
-        helpers.create("-n", env_name, no_dry_run=True, use_target_platform=False)
-        helpers.install("-n", env_name, "--json", "xtensor", no_dry_run=True)
+    def activate(*specs: str) -> pathlib.Path:
+        if specs not in module_env_prefixes:
+            env_name = helpers.random_string()
+            helpers.create("-n", env_name, no_dry_run=True, use_target_platform=False)
+            helpers.install("-n", env_name, "--json", *specs, no_dry_run=True)
+            module_env_prefixes[specs] = module_root_prefix / "envs" / env_name
 
-    # os.environ restored by tmp_clean_env and tmp_environ
-    os.environ["CONDA_PREFIX"] = str(prefix)
-    return prefix
+        # os.environ restored by tmp_clean_env and tmp_environ
+        os.environ["CONDA_PREFIX"] = str(module_env_prefixes[specs])
+        return module_env_prefixes[specs]
+
+    return activate
+
+
+@pytest.fixture
+def module_xtensor_env(module_env: Callable[..., pathlib.Path]) -> pathlib.Path:
+    """An activated environment with Xtensor installed, shared by the tests of a module.
+
+    Only use it in tests that do not modify the environment.
+    """
+    return module_env("xtensor")

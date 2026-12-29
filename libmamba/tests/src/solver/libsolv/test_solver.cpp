@@ -5,6 +5,7 @@
 // The full license is in the file LICENSE, distributed with this software.
 
 #include <array>
+#include <fstream>
 #include <string>
 #include <type_traits>
 #include <variant>
@@ -1543,5 +1544,188 @@ namespace
         const auto explanation = unsolvable.explain_problems(db, {});
         REQUIRE(util::contains(explanation, "missing-pkg"));
         REQUIRE(util::contains(explanation, "does not exist (perhaps a typo or a missing channel)."));
+    }
+
+    TEST_CASE("Run constraints with bracket fields are enforced", "[mamba::solver][mamba::solver::libsolv]")
+    {
+        const auto matchspec_parser = GENERATE(
+            libsolv::MatchSpecParser::Libsolv,
+            libsolv::MatchSpecParser::Mixed,
+            libsolv::MatchSpecParser::Mamba
+        );
+        CAPTURE(matchspec_parser);
+
+        auto make_dep = [](std::size_t build_number)
+        {
+            return specs::PackageInfo("dep", "1.0", "b" + std::to_string(build_number), build_number);
+        };
+
+        auto top = specs::PackageInfo("top", "1.0", "h0", 0);
+        top.dependencies = { "dep >=1.0,<2" };
+        top.constrains = { R"(dep >=1.0,<2[build_number=">=2"])" };
+
+        auto db = libsolv::Database({}, { matchspec_parser });
+        db.add_repo_from_packages(
+            std::array{ top, make_dep(0), make_dep(1), make_dep(2), make_dep(3) },
+            "repo",
+            libsolv::PipAsPythonDependency::No
+        );
+
+        SECTION("incompatible build_number is refused")
+        {
+            auto request = Request{
+                /* .flags= */ {},
+                /* .jobs= */
+                {
+                    Request::Install{ "top"_ms },
+                    Request::Install{ "dep[build_number=1]"_ms },
+                },
+            };
+            const auto outcome = libsolv::Solver().solve(db, request);
+
+            REQUIRE(outcome.has_value());
+            REQUIRE(std::holds_alternative<libsolv::UnSolvable>(outcome.value()));
+
+            const auto& unsolvable = std::get<libsolv::UnSolvable>(outcome.value());
+            const auto explanation = unsolvable.explain_problems(db, {});
+            REQUIRE(util::contains(explanation, "dep"));
+        }
+
+        SECTION("compatible build_number is installed")
+        {
+            auto request = Request{
+                /* .flags= */ {},
+                /* .jobs= */
+                {
+                    Request::Install{ "top"_ms },
+                    Request::Install{ "dep[build_number=2]"_ms },
+                },
+            };
+            const auto outcome = libsolv::Solver().solve(db, request);
+
+            REQUIRE(outcome.has_value());
+            REQUIRE(std::holds_alternative<Solution>(outcome.value()));
+            const auto& solution = std::get<Solution>(outcome.value());
+
+            const auto dep_actions = find_actions_with_name(solution, "dep");
+            REQUIRE(dep_actions.size() == 1);
+            REQUIRE(std::holds_alternative<Solution::Install>(dep_actions.front()));
+            REQUIRE(std::get<Solution::Install>(dep_actions.front()).install.build_number == 2);
+        }
+
+        SECTION("unconstrained optional package is not pulled in")
+        {
+            auto opt_top = specs::PackageInfo("opt-top", "1.0", "h0", 0);
+            opt_top.constrains = { R"(dep >=1.0,<2[build_number=">=2"])" };
+
+            auto opt_db = libsolv::Database({}, { matchspec_parser });
+            opt_db.add_repo_from_packages(
+                std::array{ opt_top, make_dep(0), make_dep(1) },
+                "repo",
+                libsolv::PipAsPythonDependency::No
+            );
+
+            auto request = Request{
+                /* .flags= */ {},
+                /* .jobs= */ { Request::Install{ "opt-top"_ms } },
+            };
+            const auto outcome = libsolv::Solver().solve(opt_db, request, matchspec_parser);
+
+            REQUIRE(outcome.has_value());
+            REQUIRE(std::holds_alternative<Solution>(outcome.value()));
+            const auto& solution = std::get<Solution>(outcome.value());
+            REQUIRE(find_actions_with_name(solution, "opt-top").size() == 1);
+            REQUIRE(find_actions_with_name(solution, "dep").empty());
+        }
+
+        SECTION("enforced when loaded from repodata.json")
+        {
+            const auto repodata_path = fs::temp_directory_path()
+                                       / "mamba_test_constrains_bracket_repodata.json";
+
+            struct Cleanup
+            {
+                fs::u8path path;
+
+                ~Cleanup()
+                {
+                    std::error_code ec;
+                    fs::remove(path, ec);
+                }
+            } cleanup{ repodata_path };
+
+            {
+                auto out = std::ofstream(repodata_path.std_path());
+                out << R"({
+                    "info": { "subdir": "noarch" },
+                    "packages": {
+                        "top-1.0-h0_0.tar.bz2": {
+                            "name": "top",
+                            "version": "1.0",
+                            "build": "h0_0",
+                            "build_number": 0,
+                            "depends": ["dep >=1.0,<2"],
+                            "constrains": ["dep >=1.0,<2[build_number=\">=2\"]"]
+                        },
+                        "dep-1.0-b1_1.tar.bz2": {
+                            "name": "dep",
+                            "version": "1.0",
+                            "build": "b1_1",
+                            "build_number": 1,
+                            "depends": []
+                        },
+                        "dep-1.0-b2_2.tar.bz2": {
+                            "name": "dep",
+                            "version": "1.0",
+                            "build": "b2_2",
+                            "build_number": 2,
+                            "depends": []
+                        }
+                    }
+                })";
+            }
+
+            auto json_db = libsolv::Database({}, { matchspec_parser });
+            const auto repo = json_db.add_repo_from_repodata_json(
+                repodata_path,
+                "https://example.org/channel/noarch",
+                "channel",
+                libsolv::PipAsPythonDependency::No,
+                libsolv::PackageTypes::CondaOrElseTarBz2,
+                libsolv::RepodataParser::Mamba
+            );
+            REQUIRE(repo.has_value());
+
+            auto bad_request = Request{
+                /* .flags= */ {},
+                /* .jobs= */
+                {
+                    Request::Install{ "top"_ms },
+                    Request::Install{ "dep[build_number=1]"_ms },
+                },
+            };
+            const auto bad_outcome = libsolv::Solver().solve(json_db, bad_request);
+            REQUIRE(bad_outcome.has_value());
+            REQUIRE(std::holds_alternative<libsolv::UnSolvable>(bad_outcome.value()));
+
+            auto good_request = Request{
+                /* .flags= */ {},
+                /* .jobs= */
+                {
+                    Request::Install{ "top"_ms },
+                    Request::Install{ "dep[build_number=2]"_ms },
+                },
+            };
+            const auto good_outcome = libsolv::Solver().solve(json_db, good_request);
+            REQUIRE(good_outcome.has_value());
+            REQUIRE(std::holds_alternative<Solution>(good_outcome.value()));
+            const auto& solution = std::get<Solution>(good_outcome.value());
+            const auto top_actions = find_actions_with_name(solution, "top");
+            REQUIRE(top_actions.size() == 1);
+            REQUIRE(std::holds_alternative<Solution::Install>(top_actions.front()));
+            const auto& top_pkg = std::get<Solution::Install>(top_actions.front()).install;
+            REQUIRE(top_pkg.constrains.size() == 1);
+            REQUIRE(util::contains(top_pkg.constrains.front(), "build_number"));
+        }
     }
 }

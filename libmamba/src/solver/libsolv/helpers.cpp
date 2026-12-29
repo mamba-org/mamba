@@ -40,6 +40,24 @@
 
 namespace mamba::solver::libsolv
 {
+    namespace
+    {
+        [[nodiscard]] auto
+        pool_add_constraint(solv::ObjPool& pool, const char* cons_str, MatchSpecParser parser)
+            -> expected_t<solv::DependencyId>
+        {
+            // Libsolv's legacy conda dependency parser ignores bracket fields (e.g.
+            // `dep >=1.0,<2[build_number=">=2"]`). Use Mamba's MatchSpec parser for
+            // constraints containing `[` even when the database uses `MatchSpecParser::Libsolv`.
+            const auto effective_parser = (parser == MatchSpecParser::Libsolv
+                                           && std::string_view(cons_str).find('[')
+                                                  != std::string_view::npos)
+                                              ? MatchSpecParser::Mamba
+                                              : parser;
+            return pool_add_matchspec(pool, cons_str, effective_parser);
+        }
+    }
+
     void set_solvable(
         solv::ObjPool& pool,
         solv::ObjSolvableView solv,
@@ -85,10 +103,8 @@ namespace mamba::solver::libsolv
 
         for (const auto& cons : pkg.constrains)
         {
-            // Conda repodata constrains are always conda-style matchspecs; parse them with
-            // Libsolv so they become reldeps usable by add_conda_constrains_rule.
             const solv::DependencyId dep_id =  //
-                pool_add_matchspec(pool, cons.c_str(), MatchSpecParser::Libsolv)
+                pool_add_constraint(pool, cons.c_str(), parser)
                     .or_else([](mamba_error&& err) { throw std::move(err); })
                     .value();
             assert(dep_id);
@@ -126,8 +142,20 @@ namespace mamba::solver::libsolv
         out.sha256 = s.sha256();
         out.python_site_packages_path = s.python_site_packages_path();
 
-        const auto dep_to_str = [&pool](solv::DependencyId id)
-        { return pool.dependency_to_string(id); };
+        const auto dep_to_str = [&pool](solv::DependencyId id) -> std::string
+        {
+            if (const auto dep = pool.view().get_dependency(id);
+                dep.has_value() && dep->flags() == REL_NAMESPACE)
+            {
+                auto [str, _flags] = get_abused_namespace_callback_args(
+                    pool.view(),
+                    dep->name(),
+                    dep->version_range()
+                );
+                return std::string(str);
+            }
+            return pool.dependency_to_string(id);
+        };
         {
             const auto deps = s.dependencies();
             out.dependencies.reserve(deps.size());
@@ -370,11 +398,7 @@ namespace mamba::solver::libsolv
                     if (!elem.error() && elem.is_string())
                     {
                         const auto ms = std::string(elem.get_string().value_unsafe());
-                        const auto maybe_dep_id = pool_add_matchspec(
-                            pool,
-                            ms.c_str(),
-                            MatchSpecParser::Libsolv
-                        );
+                        const auto maybe_dep_id = pool_add_constraint(pool, ms.c_str(), parser);
                         if (maybe_dep_id)
                         {
                             solv.add_constraint(*maybe_dep_id);
@@ -983,13 +1007,22 @@ namespace mamba::solver::libsolv
         repo.set_pip_added(true);
     }
 
-    auto
-    make_abused_namespace_dep_args(solv::ObjPool& pool, std::string_view dependency, const MatchFlags& flags)
-        -> std::pair<solv::StringId, solv::StringId>
+    auto make_abused_namespace_dep_args(
+        solv::ObjPool& pool,
+        std::string_view name,
+        std::string_view dependency,
+        const MatchFlags& flags
+    ) -> std::pair<solv::StringId, solv::StringId>
     {
+        // Put the package name in `first` (`Reldep::name`) so libsolv's
+        // `add_conda_constrains_rule` iterates providers of `rd->name`, and encode
+        // flags + full matchspec in `second` (`Reldep::evr`).
+        auto evr = flags.internal_serialize();
+        evr.push_back(' ');
+        evr.append(dependency);
         return {
-            pool.add_string(dependency),
-            pool.add_string(flags.internal_serialize()),
+            pool.add_string(name),
+            pool.add_string(evr),
         };
     }
 
@@ -999,9 +1032,17 @@ namespace mamba::solver::libsolv
         solv::StringId ver
     ) -> std::pair<std::string_view, MatchFlags>
     {
+        const auto ver_str = pool.get_string(ver);
+        if (const auto sep = ver_str.find(' '); sep != std::string_view::npos)
+        {
+            return {
+                ver_str.substr(sep + 1),
+                MatchFlags::internal_deserialize(ver_str.substr(0, sep)),
+            };
+        }
         return {
             pool.get_string(name),
-            MatchFlags::internal_deserialize(pool.get_string(ver)),
+            MatchFlags::internal_deserialize(ver_str),
         };
     }
 
@@ -1043,7 +1084,11 @@ namespace mamba::solver::libsolv
         }
         else if (parser == MatchSpecParser::Mamba)
         {
-            const auto [first, second] = make_abused_namespace_dep_args(pool, ms.to_string());
+            const auto [first, second] = make_abused_namespace_dep_args(
+                pool,
+                ms.name().to_string(),
+                ms.to_string()
+            );
             return check_dep_error(
                 pool.add_dependency(first, REL_NAMESPACE, second),
                 [&]() { return ms.to_string(); }
@@ -1584,9 +1629,11 @@ namespace mamba::solver::libsolv
                 // To Reinstall, we add a install job with our custom namespace matcher,
                 // passing a flag to exclude matching installed packages.
                 // This has the effect of reinstalling in libsolv.
+                const auto close_ms = match_as_closely(solvable.value());
                 const auto [first, second] = make_abused_namespace_dep_args(
                     pool,
-                    match_as_closely(solvable.value()).to_string(),
+                    close_ms.name().to_string(),
+                    close_ms.to_string(),
                     { /* .skip_installed= */ true }
                 );
                 const auto job_id = pool.add_dependency(first, REL_NAMESPACE, second);

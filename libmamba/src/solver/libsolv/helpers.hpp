@@ -101,6 +101,7 @@ namespace mamba::solver::libsolv
      */
     [[nodiscard]] auto make_abused_namespace_dep_args(
         solv::ObjPool& pool,
+        std::string_view name,
         std::string_view dependency,
         const MatchFlags& flags = {}
     ) -> std::pair<solv::StringId, solv::StringId>;

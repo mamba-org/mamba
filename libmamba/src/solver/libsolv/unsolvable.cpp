@@ -108,8 +108,17 @@ namespace mamba::solver::libsolv
             // coincide with a solvable index. Lock/verify jobs that pass a solvable id are
             // detected via the job select mask (`SOLVER_SOLVABLE`) when building the problems
             // graph.
-            if (pool.view().get_dependency(id).has_value())
+            if (const auto dep = pool.view().get_dependency(id); dep.has_value())
             {
+                if (dep->flags() == REL_NAMESPACE)
+                {
+                    auto [str, _flags] = get_abused_namespace_callback_args(
+                        pool.view(),
+                        dep->name(),
+                        dep->version_range()
+                    );
+                    return { std::string(str) };
+                }
                 return { pool.dependency_to_string(id) };
             }
             return { std::string(pool.get_string(id)) };

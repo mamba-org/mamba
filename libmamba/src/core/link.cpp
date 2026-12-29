@@ -1272,6 +1272,24 @@ namespace mamba
         std::ifstream repodata_f = open_ifstream(m_source / "info" / "repodata_record.json");
         repodata_f >> index_json;
 
+        // Cached packages may have been extracted before the channel patched their metadata.
+        // Explicit URLs still need the cached fields that are unknown to the transaction.
+        const auto& defaulted_keys = m_pkg_info.defaulted_keys;
+        if (std::ranges::find(defaulted_keys, specs::defaulted_key::initialized)
+            != defaulted_keys.end())
+        {
+            if (std::ranges::find(defaulted_keys, specs::defaulted_key::depends)
+                == defaulted_keys.end())
+            {
+                index_json[specs::defaulted_key::depends] = m_pkg_info.dependencies;
+            }
+            if (std::ranges::find(defaulted_keys, specs::defaulted_key::constrains)
+                == defaulted_keys.end())
+            {
+                index_json[specs::defaulted_key::constrains] = m_pkg_info.constrains;
+            }
+        }
+
         std::string f_name = m_pkg_info.str();
 
         LOG_DEBUG << "Linking package '" << f_name << "' from '" << m_source.string() << "'";

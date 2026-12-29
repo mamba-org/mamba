@@ -545,7 +545,9 @@ bind_submodule_impl(pybind11::module_ m)
 
     m.def(
         "load_installed_packages_in_database",
-        &load_installed_packages_in_database,
+        py::overload_cast<const Context&, solver::libsolv::Database&, const PrefixData&>(
+            &load_installed_packages_in_database
+        ),
         py::arg("context"),
         py::arg("database"),
         py::arg("prefix_data")

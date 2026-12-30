@@ -20,6 +20,7 @@
 #include "mamba/core/util.hpp"
 #include "mamba/solver/libsolv/database.hpp"
 #include "mamba/solver/libsolv/repo_info.hpp"
+#include "mamba/util/url_manip.hpp"
 
 #include "mambatests.hpp"
 #include "mambatests_utils.hpp"
@@ -214,6 +215,63 @@ TEST_CASE("load_channels skips mirrored channels not in channels", "[mamba::api]
     // than channels listed in ctx.channels.
     REQUIRE(result.has_value());
     REQUIRE(database.repo_count() == 0);
+}
+
+TEST_CASE("load_channels loads a duplicated channel once", "[mamba::api][channel_loader][issue_4496]")
+{
+    Context& ctx = mambatests::context();
+    mambatests::ScopedContextChange context_change{ ctx };
+    context_change.preserve(ctx.channels)
+        .preserve(ctx.mirrored_channels)
+        .preserve(ctx.pkgs_dirs)
+        .preserve(ctx.platform)
+        .preserve(ctx.channel_alias);
+
+    const auto tmp_dir = TemporaryDirectory();
+    for (const auto* name : { "chan-a", "chan-b" })
+    {
+        for (const auto* platform : { "linux-64", "noarch" })
+        {
+            const auto subdir_path = tmp_dir.path() / name / platform;
+            fs::create_directories(subdir_path);
+            // Two "pkg-*" packages and "python"
+            write_chain_repodata(subdir_path / "repodata.json", 2);
+        }
+    }
+    const auto root_url = util::path_to_url(tmp_dir.path().string());
+
+    ctx.mirrored_channels = {};
+    ctx.pkgs_dirs = { tmp_dir.path() / "pkgs" };
+    ctx.platform = "linux-64";
+    ctx.channel_alias = root_url;
+
+    const auto check_loaded = [&](std::vector<std::string> channels, std::size_t repo_count)
+    {
+        CAPTURE(channels);
+        ctx.channels = std::move(channels);
+        auto channel_context = ChannelContext::make_conda_compatible(ctx);
+        solver::libsolv::Database database(channel_context.params());
+        auto package_caches = MultiPackageCache(ctx.pkgs_dirs, ValidationParams{});
+
+        REQUIRE(load_channels(ctx, channel_context, database, package_caches).has_value());
+        REQUIRE(database.repo_count() == repo_count);
+        REQUIRE(database.package_count() == 3 * repo_count);
+    };
+
+    // Not sections: the mirrors registered in the context outlive a temporary directory
+    check_loaded({ "chan-a", "chan-a" }, 2);
+    check_loaded({ "chan-a", root_url + "/chan-a", root_url + "/chan-a/" }, 2);
+    check_loaded({ "chan-a", "chan-b", "chan-a" }, 4);
+    // Different channels and platforms that are not loaded yet are kept
+    check_loaded({ "chan-a", "chan-b" }, 4);
+    check_loaded({ "chan-a[linux-64]" }, 1);
+    check_loaded({ "chan-a[linux-64]", "chan-a" }, 2);
+    // Same first URL, but with a fallback mirror that must not be lost
+    ctx.mirrored_channels = {
+        { "mirrored", { root_url + "/chan-a", root_url + "/chan-b" } },
+    };
+    check_loaded({ "chan-a", "mirrored" }, 4);
+    check_loaded({ "mirrored", "mirrored" }, 2);
 }
 
 TEST_CASE("load_channels with root_packages", "[mamba::core][mamba::api::channel_loader]")

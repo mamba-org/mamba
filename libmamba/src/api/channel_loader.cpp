@@ -991,6 +991,25 @@ namespace mamba
                     LOG_WARNING << "See: https://legal.anaconda.com/policies/en/";
                 }
 
+                // The same channel can be configured several times, possibly with different
+                // spellings (e.g. its name and its URL). Loading it again would only add copies of
+                // its packages to the solver, so the first (highest priority) one is kept.
+                const bool already_added = std::any_of(
+                    subdir_index_loaders.cbegin(),
+                    subdir_index_loaders.cend(),
+                    [&](const SubdirIndexLoader& subdir)
+                    {
+                        return subdir.platform() == platform
+                               && subdir.channel().mirror_urls() == channel.mirror_urls();
+                    }
+                );
+                if (already_added)
+                {
+                    LOG_DEBUG << "Skipping duplicate channel subdir '" << channel.id() << "/"
+                              << platform << "'";
+                    continue;
+                }
+
                 SubdirParams subdir_params = ctx.subdir_params();
                 subdir_params.repodata_force_use_zst = channel_context.has_zst(channel);
 

@@ -511,6 +511,11 @@ namespace mamba::specs
             str = util::strip(str);
             // Conda-forge repodata.json bug with trailing `.` in `openblas 0.2.18|0.2.18.*.`
             str = util::remove_suffix(str, Version::part_delim);
+            // Like conda, ignore ``.*`` after a relational operator, as in <=1.3.*
+            if (str.starts_with(VersionSpec::greater_str) || str.starts_with(VersionSpec::less_str))
+            {
+                str = util::remove_suffix(str, VersionSpec::glob_suffix_str);
+            }
             // WARNING order is important since some operator are prefix of others.
             if (str.empty() || equal_any(str, VersionSpec::all_free_strs))
             {

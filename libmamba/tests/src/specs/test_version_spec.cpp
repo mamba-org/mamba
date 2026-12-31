@@ -398,6 +398,11 @@ namespace
             REQUIRE_FALSE(">2013b"_vs.contains("3.0.0"_v));
             REQUIRE(">1.0.0a"_vs.contains("1.0.0"_v));
             REQUIRE(">1.0.0*"_vs.contains("1.0.0"_v));
+            REQUIRE("<=1.7.*"_vs.contains("1.7"_v));
+            REQUIRE("<=1.7.*"_vs.to_string() == "<=1.7");
+            REQUIRE_FALSE("<1.7.*"_vs.contains("1.7"_v));
+            REQUIRE(">1.7.*"_vs.contains("1.7.1"_v));
+            REQUIRE_FALSE(">=1.7.*"_vs.contains("1.7a"_v));
             REQUIRE("1.0*"_vs.contains("1.0"_v));
             REQUIRE("1.0*"_vs.contains("1.0.0"_v));
             REQUIRE("1.0.0*"_vs.contains("1.0"_v));

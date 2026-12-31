@@ -1,3 +1,8 @@
+import subprocess
+import sys
+
+import pytest
+
 from . import helpers
 
 
@@ -38,3 +43,42 @@ def test_package_commands_apply_target_platform(monkeypatch):
         platform_index = command.index("--platform")
         assert command[platform_index + 1] == "win-64"
     assert "--platform" not in commands[-1]
+
+
+# Fails with the given message until it has run the given number of times
+failing_script = """
+import pathlib, sys
+runs = pathlib.Path(sys.argv[1])
+runs.write_text(runs.read_text() + "x" if runs.exists() else "x")
+if len(runs.read_text()) <= int(sys.argv[2]):
+    sys.exit(sys.argv[3])
+print("done")
+"""
+dns_failure = "Could not resolve host: conda.anaconda.org"
+
+
+@pytest.mark.parametrize("text", [False, True])
+def test_subprocess_run_retries_dns_failure(monkeypatch, tmp_path, text):
+    monkeypatch.setattr(helpers, "dns_retry_delays", (0, 0))
+    runs = tmp_path / "runs"
+
+    with pytest.warns(UserWarning, match="DNS failure at") as record:
+        res = helpers.subprocess_run(
+            sys.executable, "-c", failing_script, str(runs), "2", dns_failure, text=text
+        )
+
+    assert res.strip() == ("done" if text else b"done")
+    assert len(record) == 2
+    assert runs.read_text() == "xxx"
+
+
+@pytest.mark.filterwarnings("ignore:DNS failure at")
+@pytest.mark.parametrize("message,expected_runs", [(dns_failure, "xxx"), ("Other failure", "x")])
+def test_subprocess_run_raises_failure(monkeypatch, tmp_path, message, expected_runs):
+    monkeypatch.setattr(helpers, "dns_retry_delays", (0, 0))
+    runs = tmp_path / "runs"
+
+    with pytest.raises(subprocess.CalledProcessError):
+        helpers.subprocess_run(sys.executable, "-c", failing_script, str(runs), "9", message)
+
+    assert runs.read_text() == expected_runs

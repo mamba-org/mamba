@@ -137,6 +137,24 @@ def test_extract_compress(cph_test_file: Path, tmp_path: Path):
     assert_sorted(names[: len(info_files)])
 
 
+@pytest.mark.parametrize("extension", [".tar.bz2", ".conda"])
+def test_compress_empty_directory(tmp_path: Path, extension: str):
+    """An empty directory is kept in the package, instead of blocking the command."""
+    source = tmp_path / "source"
+    (source / "info").mkdir(parents=True)
+    (source / "info" / "index.json").write_text("{}")
+    (source / "empty").mkdir()
+
+    mamba_exe = helpers.get_umamba()
+    package = tmp_path / f"package-1.0-0{extension}"
+    extracted = tmp_path / "extracted"
+    subprocess.run([mamba_exe, "package", "compress", source, package], check=True, timeout=60)
+    subprocess.run([mamba_exe, "package", "extract", package, extracted], check=True, timeout=60)
+
+    assert (extracted / "info" / "index.json").read_text() == "{}"
+    assert (extracted / "empty").is_dir()
+
+
 def test_transmute(cph_test_file: Path, tmp_path: Path):
     # zstandard is omitted from the win-arm64 CI environment; packages needed
     # to use environment-dev.yml on that platform are tracked in

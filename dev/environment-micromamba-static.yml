@@ -32,7 +32,9 @@ dependencies:
   # As of libarchive 3.8, builds of libarchive for different licenses
   # are available. We use the LGPL version here.
   - libarchive-minimal-static>=3.8 lgpl_*
-  - krb5-static
+  # Static linking fails with krb5-static 1.22.5: libkrb5.a needs keyutils (keyctl_*, add_key).
+  # Same pin as in https://github.com/conda-forge/micromamba-feedstock/pull/315
+  - krb5-static <1.22.5
   - openssl
   - libopenssl-static
   - zstd-static
